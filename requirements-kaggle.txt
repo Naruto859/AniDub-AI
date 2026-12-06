@@ -12,3 +12,4 @@ soundfile>=0.12
 librosa>=0.10
 pydub>=0.25
 numpy<2.3
+scikit-learn>=1.3
