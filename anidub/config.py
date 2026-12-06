@@ -19,6 +19,7 @@ DEFAULTS: Dict[str, str] = {
     "KAGGLE_TIMEOUT_SECONDS": "43200",
     "LLM_BASE_URL": "https://api.openai.com/v1",
     "LLM_MODEL": "gpt-4o-mini",
+    "LLM_API_MODE": "chat_completions",
     "LLM_TIMEOUT_SECONDS": "180",
     "LLM_BATCH_SEGMENTS": "40",
     "SOURCE_LANG": "auto",

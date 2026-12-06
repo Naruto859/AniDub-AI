@@ -36,14 +36,23 @@ SYSTEM_PROMPT = (
 )
 
 
-def build_request(segments: Sequence[Dict[str, Any]], model: str) -> Dict[str, Any]:
-    """Build the chat-completions payload for one batch."""
+def build_request(segments: Sequence[Dict[str, Any]], model: str,
+                  api_mode: str = "chat_completions") -> Dict[str, Any]:
+    """Build the request payload for one batch (OpenAI chat or Anthropic messages shape)."""
     compact = [{"id": int(s["id"]), "speaker": s.get("speaker", ""),
                 "start": s.get("start", 0.0), "end": s.get("end", 0.0),
                 "duration": round(float(s.get("end", 0.0)) - float(s.get("start", 0.0)), 2),
                 "text": s.get("text", "")} for s in segments]
     user = ("Translate these anime dialogue segments into Hindi. Return JSON only.\n"
             + json.dumps(compact, ensure_ascii=True))
+    if api_mode == "anthropic_messages":
+        return {
+            "model": model,
+            "max_tokens": 8000,
+            "temperature": 0.4,
+            "system": SYSTEM_PROMPT,
+            "messages": [{"role": "user", "content": user}],
+        }
     return {
         "model": model,
         "temperature": 0.4,
@@ -51,6 +60,46 @@ def build_request(segments: Sequence[Dict[str, Any]], model: str) -> Dict[str, A
         "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                      {"role": "user", "content": user}],
     }
+
+
+def request_target(base_url: str, api_mode: str) -> str:
+    """Resolve the full endpoint URL for the configured wire shape."""
+    base = (base_url or "").rstrip("/")
+    if api_mode == "anthropic_messages":
+        return base + ("" if base.endswith("/messages") else "/v1/messages"
+                       if not base.endswith("/v1") else "/messages")
+    return base + ("/chat/completions" if base.endswith("/v1") else "/v1/chat/completions")
+
+
+def request_headers(api_key: str, api_mode: str) -> Dict[str, str]:
+    headers = {"Content-Type": "application/json", "User-Agent": "AniDub-AI/0.1"}
+    if api_mode == "anthropic_messages":
+        headers["anthropic-version"] = "2023-06-01"
+        if api_key:
+            headers["x-api-key"] = api_key
+        return headers
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    return headers
+
+
+def extract_content(body: str, api_mode: str) -> str:
+    """Pull the assistant text out of either response envelope."""
+    try:
+        envelope = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise PipelineError("LLM envelope is not JSON: %s" % ascii_safe(exc)) from exc
+    if api_mode == "anthropic_messages":
+        blocks = envelope.get("content") or []
+        parts = [b.get("text", "") for b in blocks if isinstance(b, dict)
+                 and b.get("type") == "text"]
+        if not parts:
+            raise PipelineError("anthropic envelope has no text block")
+        return "".join(parts)
+    try:
+        return envelope["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise PipelineError("unexpected LLM envelope: %s" % ascii_safe(exc)) from exc
 
 
 def parse_response(body: str) -> List[Dict[str, Any]]:
@@ -112,22 +161,20 @@ def translate(workdir: Path, asr: Dict[str, Any], config: Dict[str, Any],
     api_key = config.get("llm_api_key") or ""
     model = config.get("llm_model") or "gpt-4o-mini"
     timeout = int(config.get("llm_timeout_seconds") or 180)
+    api_mode = (config.get("llm_api_mode") or "chat_completions").strip()
+    if api_mode not in ("chat_completions", "anthropic_messages"):
+        raise PipelineError("llm_api_mode must be chat_completions or anthropic_messages")
     if not base_url:
         raise PipelineError("llm_base_url is not configured")
-    url = base_url + "/chat/completions"
-    headers = {"Content-Type": "application/json", "User-Agent": "AniDub-AI/0.1"}
-    if api_key:
-        headers["Authorization"] = "Bearer " + api_key
+    url = request_target(base_url, api_mode)
+    headers = request_headers(api_key, api_mode)
 
     default_exag = float(config.get("exaggeration_default") or 0.5)
     results: List[Dict[str, Any]] = []
     for batch_index, batch in enumerate(chunked(segments, int(config.get("llm_batch_segments") or 40))):
-        payload = build_request(batch, model)
+        payload = build_request(batch, model, api_mode)
         body = _post(url, headers, payload, timeout)
-        try:
-            content = json.loads(body)["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, json.JSONDecodeError) as exc:
-            raise PipelineError("unexpected LLM envelope: %s" % ascii_safe(exc)) from exc
+        content = extract_content(body, api_mode)
 
         items = parse_response(content)
         ids = [int(seg["id"]) for seg in batch]

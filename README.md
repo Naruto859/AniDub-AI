@@ -65,6 +65,7 @@ Then run a job:
 | `KAGGLE_KERNEL_SLUG`, `KAGGLE_DATASET_SLUG`, `KAGGLE_OWNER` | Kaggle target names |
 | `KAGGLE_ACCELERATOR` | `NvidiaTeslaT4` (x2) or `NvidiaP100` |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | any OpenAI-compatible chat endpoint |
+| `LLM_API_MODE` | `chat_completions` (OpenAI) or `anthropic_messages` (Claude / gateway) |
 | `LLM_BATCH_SEGMENTS` | segments per translation call (default 40) |
 | `SOURCE_LANG` | `auto`, `zh`, `ja`, `en` |
 | `TTS_MODEL` | `ResembleAI/chatterbox` |

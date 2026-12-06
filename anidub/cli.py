@@ -57,6 +57,7 @@ def _job_config(cfg: config_mod.Config, args: argparse.Namespace, out_name: str)
         "llm_base_url": cfg.get("LLM_BASE_URL"),
         "llm_api_key": cfg.get("LLM_API_KEY") or "",
         "llm_model": cfg.get("LLM_MODEL"),
+        "llm_api_mode": cfg.get("LLM_API_MODE") or "chat_completions",
         "llm_timeout_seconds": cfg.get_int("LLM_TIMEOUT_SECONDS", 180),
         "llm_batch_segments": cfg.get_int("LLM_BATCH_SEGMENTS", 40),
         "exaggeration_default": cfg.get_float("TTS_EXAGGERATION_DEFAULT", 0.5),

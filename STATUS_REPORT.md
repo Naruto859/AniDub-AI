@@ -111,7 +111,7 @@ usage: anidub [-h] [--version] {dub,status,check} ...
   check   verify VPS dependencies and configuration
 
 $ .venv/bin/python -m pytest -q
-65 passed
+76 passed
 
 $ .venv/bin/anidub check
 python   : 3.14.9
@@ -125,9 +125,22 @@ result   : NOT READY (1 issue)
   - LLM_API_KEY is not set (stage 5 translation will fail)
 ```
 
-`kaggle_keys 0` is deliberate: no Kaggle credentials are configured in this repo right now (see
-section M). The earlier run against a borrowed CSV resolved 8 keys and correctly printed none of
-them; that reference has been removed per instruction.
+`kaggle_keys 0` is deliberate: the key file is gitignored and only exists on this host
+(`config/kaggle_keys.csv`, mode 600). With the owner-supplied key present, real output was:
+
+```
+$ kaggle quota            # account subhasmaji
+resource  used   remaining  total   refreshAt
+GPU       8.51h  21.49h     30.00h  2026-12-12T00:00:00+00:00
+
+$ kaggle datasets list --page-size 2      # authenticated, real public rows returned
+```
+
+Stage 5 was verified for both wire shapes against a local fake server: OpenAI
+`chat_completions` (system role + `response_format`) and `anthropic_messages`
+(`system` field + `x-api-key` + `/v1/messages`). Both produced
+`[(0, keep=False, exag=0.85), (1, keep=True, exag=0.5)]` with Devanagari text, so the same code
+works with an OpenAI-compatible endpoint or an Anthropic-shaped gateway.
 
 Dry-run bundle (real command, real output):
 
