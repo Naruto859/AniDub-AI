@@ -1,0 +1,16 @@
+{
+ "id": "YOUR_KAGGLE_USERNAME/anidub-worker",
+ "title": "AniDub worker",
+ "code_file": "main.py",
+ "language": "python",
+ "kernel_type": "script",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "machine_shape": "NvidiaTeslaT4",
+ "dataset_sources": [
+  "YOUR_KAGGLE_USERNAME/anidub-jobs"
+ ],
+ "competition_sources": [],
+ "kernel_sources": []
+}

@@ -1,0 +1,5 @@
+# VPS-side dependencies. Deliberately tiny: no torch, no demucs, no whisperx.
+requests>=2.31
+kaggle>=2.2
+six>=1.16
+pytest>=8.0

@@ -1,0 +1,30 @@
+# secrets
+.env
+.env.*
+!.env.example
+config/*.csv
+!config/kaggle_keys.example.csv
+*.pem
+
+# runtime state and media
+work/
+outputs/
+*.mp4
+*.mkv
+*.wav
+*.m4a
+*.mp3
+*.ass
+*.srt
+
+# python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+# os noise
+.DS_Store
+Thumbs.db

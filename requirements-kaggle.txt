@@ -1,0 +1,14 @@
+# Kaggle-side dependencies (T4/P100 16GB). Installed inside the kernel only.
+torch>=2.4
+torchaudio>=2.4
+demucs>=4.0.1
+faster-whisper>=1.0.3
+whisperx>=3.3.1
+pyannote.audio>=3.3.2
+speechbrain>=1.0.2
+chatterbox-tts>=0.1.4
+transformers>=4.44
+soundfile>=0.12
+librosa>=0.10
+pydub>=0.25
+numpy<2.3

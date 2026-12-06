@@ -1,0 +1,163 @@
+"""Stage 5 - anime-style Hindi translation with emotion and non-speech tagging.
+
+Contract with the LLM (batched JSON):
+    [{"id": 12, "hindi": "...", "keep_original": false, "exaggeration": 0.5}, ...]
+
+Rules:
+  * non-speech (laugh, scream, grunt, gasp, cry, crowd) -> keep_original true, hindi ""
+  * exaggeration 0.3 calm / 0.5 normal / 0.85 shouting, battle, dramatic
+  * Hindi text stays inside JSON only; it is never written to code or logs
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+from common import (PipelineError, ascii_safe, chunked, clamp_exaggeration, ensure_dirs,
+                    file_fingerprint, log, mark_done, read_json, validate_translation_payload,
+                    write_json)
+
+SYSTEM_PROMPT = (
+    "You are a professional anime dubbing adapter for Hindi audiences. "
+    "For each subtitle segment you receive, produce natural, conversational Hindi that an "
+    "Indian voice actor would actually say in an anime - not literal translation, not formal "
+    "shounen-narration prose. Keep character names, honorifics and made-up technique names in "
+    "their original romanized form. Keep the line short enough to be spoken in the same "
+    "duration as the original. "
+    "If a segment is not speech (laughing, screaming, battle grunts, gasping, crying, crowd "
+    "noise, song vocals) set keep_original to true and leave hindi empty. "
+    "Set exaggeration per segment: 0.3 calm narration, 0.5 normal conversation, 0.85 for "
+    "shouting, rage, battle cries or dramatic reveals. "
+    "Reply with a JSON object of the form {\"lines\": [...]} where every input id appears "
+    "exactly once."
+)
+
+
+def build_request(segments: Sequence[Dict[str, Any]], model: str) -> Dict[str, Any]:
+    """Build the chat-completions payload for one batch."""
+    compact = [{"id": int(s["id"]), "speaker": s.get("speaker", ""),
+                "start": s.get("start", 0.0), "end": s.get("end", 0.0),
+                "duration": round(float(s.get("end", 0.0)) - float(s.get("start", 0.0)), 2),
+                "text": s.get("text", "")} for s in segments]
+    user = ("Translate these anime dialogue segments into Hindi. Return JSON only.\n"
+            + json.dumps(compact, ensure_ascii=True))
+    return {
+        "model": model,
+        "temperature": 0.4,
+        "response_format": {"type": "json_object"},
+        "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                     {"role": "user", "content": user}],
+    }
+
+
+def parse_response(body: str) -> List[Dict[str, Any]]:
+    """Extract the JSON list from a model answer, tolerating a {"lines": [...]} wrapper."""
+    text = (body or "").strip()
+    fenced = re.search(r"```(?:json)?\s*(.+?)\s*```", text, re.S)
+    if fenced:
+        text = fenced.group(1)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PipelineError("LLM did not return JSON: %s" % ascii_safe(exc)) from exc
+    if isinstance(data, dict):
+        for key in ("lines", "segments", "data", "items"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        raise PipelineError("LLM JSON has no line list")
+    if isinstance(data, list):
+        return data
+    raise PipelineError("LLM JSON is neither a list nor an object")
+
+
+def _post(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: int) -> str:
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                     headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = ascii_safe(exc.read().decode("utf-8", "replace"))[:300]
+        raise PipelineError("LLM HTTP %s: %s" % (exc.code, detail)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise PipelineError("LLM request failed: %s" % ascii_safe(exc)[:200]) from exc
+
+
+def translate(workdir: Path, asr: Dict[str, Any], config: Dict[str, Any],
+              force: bool = False) -> Dict[str, Any]:
+    dirs = ensure_dirs(workdir)
+    out_path = Path(dirs["tts"]) / "lines.json"
+    segments: List[Dict[str, Any]] = list(asr.get("segments") or [])
+    if not segments:
+        raise PipelineError("stage 5 has no segments to translate")
+
+    max_segments = int(config.get("max_segments") or 0)
+    if max_segments > 0:
+        segments = segments[:max_segments]
+        log("smoke-test mode: translating only the first %d segments" % max_segments, "stage5")
+
+    if not force and out_path.is_file():
+        cached = read_json(out_path, {})
+        if cached.get("lines"):
+            log("reusing %d translated lines" % len(cached["lines"]), "stage5")
+            return cached
+
+    base_url = (config.get("llm_base_url") or "").rstrip("/")
+    api_key = config.get("llm_api_key") or ""
+    model = config.get("llm_model") or "gpt-4o-mini"
+    timeout = int(config.get("llm_timeout_seconds") or 180)
+    if not base_url:
+        raise PipelineError("llm_base_url is not configured")
+    url = base_url + "/chat/completions"
+    headers = {"Content-Type": "application/json", "User-Agent": "AniDub-AI/0.1"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+
+    default_exag = float(config.get("exaggeration_default") or 0.5)
+    results: List[Dict[str, Any]] = []
+    for batch_index, batch in enumerate(chunked(segments, int(config.get("llm_batch_segments") or 40))):
+        payload = build_request(batch, model)
+        body = _post(url, headers, payload, timeout)
+        try:
+            content = json.loads(body)["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, json.JSONDecodeError) as exc:
+            raise PipelineError("unexpected LLM envelope: %s" % ascii_safe(exc)) from exc
+
+        items = parse_response(content)
+        ids = [int(seg["id"]) for seg in batch]
+        ok, errors = validate_translation_payload(items, ids)
+        if not ok:
+            raise PipelineError("translation schema rejected: %s" % "; ".join(errors[:4]))
+
+        by_id = {int(item["id"]): item for item in items}
+        for seg in batch:
+            item = by_id[int(seg["id"])]
+            keep = bool(item["keep_original"])
+            results.append({
+                "id": int(seg["id"]),
+                "speaker": seg.get("speaker"),
+                "start": seg.get("start"),
+                "end": seg.get("end"),
+                "source_text": seg.get("text"),
+                "hindi": "" if keep else str(item["hindi"]).strip(),
+                "keep_original": keep,
+                "exaggeration": clamp_exaggeration(item["exaggeration"], default_exag),
+                "overlap": bool(seg.get("overlap")),
+            })
+        log("batch %d translated (%d lines)" % (batch_index + 1, len(batch)), "stage5")
+
+    payload = {"lines": results, "line_count": len(results),
+               "kept_original": sum(1 for r in results if r["keep_original"]),
+               "model": model}
+    write_json(out_path, payload)
+    mark_done(workdir, "stage5", file_fingerprint([Path(workdir) / "asr" / "segments.json"]),
+              {"lines": len(results), "kept_original": payload["kept_original"]})
+    log("translation done: %d lines, %d kept in original audio"
+        % (len(results), payload["kept_original"]), "stage5")
+    return payload
