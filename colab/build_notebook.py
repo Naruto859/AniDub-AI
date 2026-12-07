@@ -56,9 +56,9 @@ print("HF token:", "set (diarization on)" if HF_TOKEN.strip() else "empty (singl
 print("NEXT: run cell 3, wait for the public link, open it on your phone.")
 '''
 
-CELL3 = '''#@title 3. Launch the AniDub-AI dashboard (mobile friendly)
+CELL3 = '''#@title 3. Launch the AniDub-AI dashboard (mobile friendly, Gradio 5 and 6)
+import inspect
 import os
-import queue
 import threading
 import traceback
 
@@ -70,21 +70,73 @@ LOG_PATH = os.path.join(WORKDIR, "run.log")
 RESULT = {}
 STATUS = {"busy": False, "text": "idle"}
 
+TEXTBOX_PARAMS = inspect.signature(gr.Textbox.__init__).parameters
+if "buttons" in TEXTBOX_PARAMS:
+    COPY_KW = {"buttons": ["copy"]}
+elif "show_copy_button" in TEXTBOX_PARAMS:
+    COPY_KW = {"show_copy_button": True}
+else:
+    COPY_KW = {}
+print("copy button option:", COPY_KW or "not supported by this Gradio")
+
+ORIGINAL_LOG = api.log
+
+
+def _write_log(line):
+    try:
+        os.makedirs(WORKDIR, exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as handle:
+            handle.write(line + "\\n")
+    except Exception:
+        pass
+
+
+def _tee_log(msg):
+    """Every pipeline stage line reaches stdout and the live log file."""
+    ORIGINAL_LOG(msg)
+    line = api.LOG_LINES[-1] if api.LOG_LINES else "[log] " + str(msg)
+    _write_log(line)
+
+
+api.log = _tee_log
+_write_log("[ui] dashboard ready, waiting for a job")
+
 
 def _tail(limit=140):
     if not os.path.isfile(LOG_PATH):
         return "waiting for the first stage..."
     with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as handle:
         lines = handle.read().splitlines()
-    return "\\n".join(lines[-limit:])
+    return "\\n".join(lines[-limit:]) if lines else "waiting for the first stage..."
+
+
+def _resolve_path(video_file):
+    """Gradio may hand back a path string, a dict, or an object with .name."""
+    if not video_file:
+        return None
+    if isinstance(video_file, str):
+        return video_file if os.path.isfile(video_file) else None
+    if isinstance(video_file, dict):
+        for key in ("path", "name", "video", "file"):
+            value = video_file.get(key)
+            if isinstance(value, str) and os.path.isfile(value):
+                return value
+        return None
+    for attr in ("name", "path"):
+        value = getattr(video_file, attr, None)
+        if isinstance(value, str) and os.path.isfile(value):
+            return value
+    return None
 
 
 def start_job(video_file, video_url, source_language, max_segments, exaggeration, cfg_weight):
     """Kick the pipeline off in a worker thread so the UI stays responsive."""
     if STATUS["busy"]:
         return "a job is already running", _tail()
-    if not video_file and not (video_url or "").strip():
-        return "provide a video file or a URL", ""
+    local_video = _resolve_path(video_file)
+    link = (video_url or "").strip()
+    if not local_video and not link:
+        return "provide a video file or a URL", _tail()
     llm = {
         "base_url": os.environ.get("ANIDUB_LLM_BASE_URL", "").strip(),
         "api_key": os.environ.get("ANIDUB_LLM_API_KEY", "").strip(),
@@ -92,17 +144,18 @@ def start_job(video_file, video_url, source_language, max_segments, exaggeration
         "mode": os.environ.get("ANIDUB_LLM_API_MODE", "openai").strip() or "openai",
     }
     if not llm["base_url"] or not llm["api_key"] or not llm["model"]:
-        return "cell 2 is empty: set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL first", ""
+        return "cell 2 is empty: set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL first", _tail()
     os.makedirs(WORKDIR, exist_ok=True)
     open(LOG_PATH, "w", encoding="utf-8").close()
     STATUS.update(busy=True, text="running")
+    _write_log("[ui] job accepted: video=%s url=%s" % (local_video or "-", link or "-"))
 
     def worker():
         try:
             RESULT.clear()
             RESULT.update(api.run_pipeline(
-                video_path=video_file.name if video_file else None,
-                video_url=(video_url or "").strip() or None,
+                video_path=local_video,
+                video_url=link or None,
                 source_language=source_language,
                 max_segments=int(max_segments or 0),
                 exaggeration=float(exaggeration),
@@ -122,14 +175,6 @@ def start_job(video_file, video_url, source_language, max_segments, exaggeration
 
 def poll():
     """Stream status text, log tail and deliverables to the UI."""
-    status = STATUS["text"]
-    if STATUS["busy"]:
-        done = 0
-    else:
-        done = 1
-    video = RESULT.get("video")
-    json_path = RESULT.get("json")
-    srt_path = RESULT.get("srt")
     summary = "idle"
     if RESULT:
         summary = ("lines=%s speakers=%s overlaps=%s elapsed=%ss"
@@ -137,11 +182,12 @@ def poll():
                       RESULT.get("overlaps"), RESULT.get("elapsed")))
     elif STATUS["busy"]:
         summary = "running, see log"
-    return ("status: %s | %s" % (status, summary), _tail(), video,
-            video, json_path, srt_path, gr.update(interactive=bool(done)))
+    video = RESULT.get("video")
+    return ("status: %s | %s" % (STATUS["text"], summary), _tail(), video, video,
+            RESULT.get("json"), RESULT.get("srt"), gr.update(interactive=not STATUS["busy"]))
 
 
-with gr.Blocks(title="AniDub-AI", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(title="AniDub-AI") as demo:
     gr.Markdown("## AniDub-AI - anime dubbing to Hindi\\n"
                 "Six stages: Demucs separation, diarization, overlap split, ASR, "
                 "Hindi translation, Chatterbox clone plus remix. Everything runs on this free T4.")
@@ -157,7 +203,7 @@ with gr.Blocks(title="AniDub-AI", theme=gr.themes.Soft()) as demo:
         with gr.Column(scale=2):
             status_out = gr.Textbox(label="Live status", lines=2)
             log_out = gr.Textbox(label="Stage log", lines=18, max_lines=18,
-                                 show_copy_button=True, autoscroll=True)
+                                 autoscroll=True, **COPY_KW)
             video_out = gr.Video(label="Hindi dub")
             file_out = gr.File(label="Download MP4")
             with gr.Row():
@@ -166,11 +212,22 @@ with gr.Blocks(title="AniDub-AI", theme=gr.themes.Soft()) as demo:
 
     go.click(start_job, [video_in, url_in, lang_in, seg_in, exag_in, cfg_in],
              [status_out, log_out])
-    timer = gr.Timer(3.0)
-    timer.tick(poll, [], [status_out, log_out, video_out, file_out, json_out, srt_out, go])
+    outputs = [status_out, log_out, video_out, file_out, json_out, srt_out, go]
+    try:
+        timer = gr.Timer(3.0)
+        timer.tick(poll, [], outputs)
+        print("live refresh: gr.Timer every 3s")
+    except Exception as exc:
+        print("gr.Timer unavailable (%s), adding a manual refresh button" % exc)
+        refresh = gr.Button("Refresh status")
+        refresh.click(poll, [], outputs)
 
+LAUNCH_KWARGS = {"share": True, "debug": True}
+if "theme" in inspect.signature(demo.launch).parameters:
+    LAUNCH_KWARGS["theme"] = gr.themes.Soft()
+    print("theme passed to launch")
 print("starting dashboard, the public share link appears below in a few seconds")
-demo.queue().launch(share=True, debug=True)
+demo.queue().launch(**LAUNCH_KWARGS)
 '''
 
 
