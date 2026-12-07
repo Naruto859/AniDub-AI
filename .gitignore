@@ -28,3 +28,4 @@ dist/
 # os noise
 .DS_Store
 Thumbs.db
+colab/__pycache__/
