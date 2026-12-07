@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -12,11 +13,47 @@ from common import (PipelineError, assign_speaker, ensure_dirs, file_fingerprint
 SUPPORTED = ("zh", "ja", "en")
 
 
+def _transcribe_faster_whisper(vocals: Path, language: str) -> Dict[str, Any]:
+    """Fallback used when whisperx is absent (its numpy pins break Python 3.13)."""
+    from faster_whisper import WhisperModel  # type: ignore
+
+    device, compute_type = "cuda", "float16"
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            device, compute_type = "cpu", "int8"
+    except Exception:  # noqa: BLE001
+        device, compute_type = "cpu", "int8"
+
+    # Decode with ffmpeg instead of letting faster-whisper use PyAV: some image
+    # builds ship an av version without the metadata_errors kwarg and the call dies.
+    wav = Path(str(vocals) + ".asr16k.wav")
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(vocals),
+                    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
+                   check=True, capture_output=True)
+    import soundfile as sf  # type: ignore
+
+    audio, _sr = sf.read(str(wav), dtype="float32", always_2d=False)
+
+    model = WhisperModel("large-v3", device=device, compute_type=compute_type)
+    segments, info = model.transcribe(audio, language=None if language == "auto" else language,
+                                      vad_filter=True, word_timestamps=True, beam_size=5)
+    rows: List[Dict[str, Any]] = []
+    for seg in segments:
+        rows.append({"start": float(seg.start), "end": float(seg.end), "text": seg.text,
+                     "words": [{"word": w.word, "start": float(w.start), "end": float(w.end)}
+                               for w in (seg.words or [])]})
+    log("faster-whisper fallback produced %d segments" % len(rows), "stage4")
+    return {"language": getattr(info, "language", language) or language, "segments": rows}
+
+
 def _transcribe(vocals: Path, language: str) -> Dict[str, Any]:
     try:
         import whisperx  # type: ignore
     except Exception as exc:  # noqa: BLE001
-        raise PipelineError("whisperx unavailable: %s" % str(exc)[:120]) from exc
+        log("whisperx unavailable (%s); using faster-whisper" % str(exc)[:120], "stage4")
+        return _transcribe_faster_whisper(vocals, language)
 
     device, compute_type = "cuda", "float16"
     try:

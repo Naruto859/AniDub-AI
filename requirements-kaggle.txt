@@ -1,15 +1,15 @@
 # Kaggle-side dependencies (T4/P100 16GB). Installed inside the kernel only.
-torch>=2.4
-torchaudio>=2.4
+# Kaggle now ships Python 3.13 with torch 2.11 + cu130, therefore nothing here may
+# pin numpy, torch or scipy: an old pin forces a source build and pip dies with
+# "Failed to build 'numpy' when getting requirements to build wheel".
+# whisperx, pyannote.audio and speechbrain are deliberately NOT listed: their hard
+# numpy pins break the resolver on Python 3.13. The pipeline falls back to
+# faster-whisper for ASR and to a single-speaker span for diarization.
 demucs>=4.0.1
 faster-whisper>=1.0.3
-whisperx>=3.3.1
-pyannote.audio>=3.3.2
-speechbrain>=1.0.2
 chatterbox-tts>=0.1.4
-transformers>=4.44
+transformers>=4.44,<5
 soundfile>=0.12
 librosa>=0.10
 pydub>=0.25
-numpy<2.3
 scikit-learn>=1.3

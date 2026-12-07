@@ -147,18 +147,33 @@ def _resolve_path(raw: str) -> Path:
 
 
 def parse_key_csv(path: Path) -> List[KaggleKey]:
-    """Parse `username,api_key,tier` rotation file. Missing file is not an error."""
+    """Parse a rotation file: `username,api_key,tier`, with or without a header row.
+
+    The legacy format used across the fleet has no header, so a headerless file
+    must work: rows are read positionally and blank or commented rows skipped.
+    """
     if not path or not path.is_file():
         return []
-    keys: List[KaggleKey] = []
+    rows = []
     with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            user = (row.get("username") or "").strip()
-            secret = (row.get("api_key") or "").strip()
-            if not user or not secret:
+        for raw in csv.reader(handle):
+            cells = [(cell or "").strip() for cell in raw]
+            if not any(cells) or cells[0].startswith("#"):
                 continue
-            keys.append(KaggleKey(user, secret, (row.get("tier") or "primary").strip()))
+            rows.append(cells)
+    if not rows:
+        return []
+    if rows[0][0].lower() in ("username", "user", "name"):
+        rows = rows[1:]
+    keys: List[KaggleKey] = []
+    for cells in rows:
+        if len(cells) < 2:
+            continue
+        user, secret = cells[0], cells[1]
+        if not user or not secret:
+            continue
+        tier = cells[2] if len(cells) > 2 else "primary"
+        keys.append(KaggleKey(user, secret, tier or "primary"))
     return keys
 
 

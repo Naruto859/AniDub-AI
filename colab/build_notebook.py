@@ -177,9 +177,9 @@ def poll():
     """Stream status text, log tail and deliverables to the UI."""
     summary = "idle"
     if RESULT:
-        summary = ("lines=%s speakers=%s overlaps=%s elapsed=%ss"
-                   % (RESULT.get("lines"), RESULT.get("speakers"),
-                      RESULT.get("overlaps"), RESULT.get("elapsed")))
+        summary = "lines=%s speakers=%s overlaps=%s elapsed=%ss" % (
+            RESULT.get("lines"), RESULT.get("speakers"),
+            RESULT.get("overlaps"), RESULT.get("elapsed"))
     elif STATUS["busy"]:
         summary = "running, see log"
     video = RESULT.get("video")

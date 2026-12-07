@@ -8,6 +8,7 @@ CPU-only machine.
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -235,8 +236,19 @@ def diarize(workdir: Path, vocals: Path, token: str = "", force: bool = False) -
             turns, engine = found, name
             break
     if not turns:
-        raise PipelineError("no diarization engine available (needs NeMo Sortformer, "
-                            "pyannote with a HF token, or speechbrain ECAPA)")
+        # No engine is mandatory: one speaker span still lets every later stage run,
+        # and the remix keeps the original vocals bed untouched.
+        duration = 0.0
+        try:
+            probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                    "-of", "default=nw=1:nk=1", str(vocals)],
+                                   capture_output=True, text=True)
+            duration = float((probe.stdout or "0").strip() or 0.0)
+        except Exception:  # noqa: BLE001
+            duration = 0.0
+        turns = [{"start": 0.0, "end": round(duration, 3), "speaker": "SPEAKER_00"}]
+        engine = "single-speaker-fallback"
+        log("no diarizer available; using one speaker span (0-%.1fs)" % duration, "stage2")
 
     overlaps = find_overlaps(turns)
     speakers = sorted({str(t["speaker"]) for t in turns})

@@ -115,7 +115,8 @@ def cmd_dub(cfg: config_mod.Config, args: argparse.Namespace) -> int:
     pool = runner.KeyPool(cfg.keys) if cfg.keys else None
     receipt: Dict[str, Any] = {}
     if args.dry_run:
-        owner = (cfg.get("KAGGLE_OWNER") or (pool.current().username if pool else "owner")).strip()
+        owner = (cfg.get("KAGGLE_OWNER") or "").strip() or (
+            runner.key_owner(pool.current()) if pool else "owner")
         runner.build_dataset_dir(job_dir, media, WORKER_DIR, job_config, owner,
                                  (cfg.get("KAGGLE_DATASET_SLUG") or "anidub-jobs").strip())
         runner.build_kernel_dir(job_dir, owner, (cfg.get("KAGGLE_KERNEL_SLUG") or "anidub-worker").strip(),

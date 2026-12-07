@@ -95,3 +95,29 @@ def test_describe_reports_secret_presence_not_value():
     joined = "\n".join(cfg.describe())
     assert "supersecret" not in joined
     assert "LLM_API_KEY" in joined
+
+
+def test_parse_key_csv_without_header():
+    from anidub.config import parse_key_csv
+    import tempfile, os
+    fd, path = tempfile.mkstemp(suffix=".csv")
+    os.write(fd, b"alice,KGAT_aaa,primary\n# comment\n\nbob,KGAT_bbb\n")
+    os.close(fd)
+    try:
+        keys = parse_key_csv(__import__("pathlib").Path(path))
+    finally:
+        os.unlink(path)
+    assert [(k.username, k.tier) for k in keys] == [("alice", "primary"), ("bob", "primary")]
+
+
+def test_parse_key_csv_with_header():
+    from anidub.config import parse_key_csv
+    import tempfile, os
+    fd, path = tempfile.mkstemp(suffix=".csv")
+    os.write(fd, b"username,api_key,tier\ncarol,KGAT_ccc,backup\n")
+    os.close(fd)
+    try:
+        keys = parse_key_csv(__import__("pathlib").Path(path))
+    finally:
+        os.unlink(path)
+    assert [(k.username, k.tier) for k in keys] == [("carol", "backup")]
