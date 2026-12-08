@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import traceback
 import urllib.error
@@ -92,7 +93,7 @@ def stage1_separate(src, workdir):
         log("stage 1 already done, reusing stems")
         return vocals, bed
     out_dir.mkdir(parents=True, exist_ok=True)
-    run_cmd(["python3", "-m", "demucs.separate", "-n", "htdemucs", "--two-stems", "vocals",
+    run_cmd([sys.executable, "-m", "demucs.separate", "-n", "htdemucs", "--two-stems", "vocals",
              "-o", str(workdir / "demucs"), str(src)], "demucs", timeout=5400)
     found = list((workdir / "demucs").rglob("vocals.wav"))
     if not found:

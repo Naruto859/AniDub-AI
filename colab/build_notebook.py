@@ -30,6 +30,17 @@ with open(PIPELINE_PATH, "w", encoding="utf-8") as handle:
 sys.path.insert(0, "/content")
 import anidub_pipeline
 print("pipeline module loaded:", anidub_pipeline.__file__)
+
+import subprocess
+probe = subprocess.run([sys.executable, "-c", "import demucs, faster_whisper"],
+                       capture_output=True, text=True)
+print("dependency probe exit:", probe.returncode)
+if probe.returncode != 0:
+    print("DEPENDENCY PROBE FAILED, the subprocess interpreter cannot import the dubbing stack:")
+    print((probe.stderr or "").strip()[-600:])
+    print("Fix: Runtime > Disconnect and delete runtime, then run cell 1 again.")
+else:
+    print("dependency probe OK: demucs and faster-whisper import in a subprocess")
 print("NEXT: run cell 2 to set the translation model, then cell 3 for the dashboard.")
 '''
 

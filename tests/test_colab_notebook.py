@@ -51,3 +51,18 @@ def test_cell3_builds_with_real_gradio():
     sys.modules["anidub_pipeline"] = module
     exec(compile(patched, "cell3.py", "exec"), {"__name__": "__main__"})
     assert gradio is not None
+
+def test_pipeline_uses_own_interpreter():
+    """The pipeline must not shell out to a bare 'python3'.
+
+    On Colab the notebook installs its packages into the interpreter that runs
+    the cells, while a bare 'python3' can resolve to /usr/bin/python3, which has
+    none of them. That produced a live "No module named 'demucs'" failure.
+    """
+    import json
+
+    path = pathlib.Path(__file__).resolve().parents[1] / "colab" / "AniDub_AI_Colab.ipynb"
+    notebook = json.loads(path.read_text())
+    source = "".join("".join(cell.get("source", [])) for cell in notebook["cells"])
+    assert '"python3", \\"-m\\", \\"demucs.separate\\"' not in source
+    assert "sys.executable" in source
