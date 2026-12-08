@@ -1,0 +1,8 @@
+{
+ "auto_stop_minutes": 2,
+ "bgm_duck_db": -18.0,
+ "cfg_weight": 0.75,
+ "exaggeration": 0.5,
+ "speed_max": 1.4,
+ "tts_engine": "chatterbox"
+}

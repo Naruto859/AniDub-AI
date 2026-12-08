@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import traceback
@@ -17,7 +18,8 @@ import stage4_asr
 import stage5_translate
 import stage6_mix
 
-WORKDIR = Path("/kaggle/working/anidub")
+# Kaggle writes under /kaggle/working; a Lightning studio uses its persistent disk.
+WORKDIR = Path(os.environ.get("ANIDUB_WORKDIR") or "/kaggle/working/anidub")
 
 
 def _find_media(dataset_dir: Path, cfg: Dict[str, Any]) -> Path:
@@ -96,5 +98,28 @@ def main(dataset_dir: str = "/kaggle/input/anidub-jobs",
     return 0 if status.get("ok") else 1
 
 
+def parse_argv(argv: list) -> "tuple[str, Optional[str]]":
+    """Extract the job dir and an optional --tts engine override."""
+    dataset_dir = "/kaggle/input/anidub-jobs"
+    engine = None
+    rest = list(argv)
+    if rest and not rest[0].startswith("--"):
+        dataset_dir = rest.pop(0)
+    while rest:
+        token = rest.pop(0)
+        if token == "--tts" and rest:
+            engine = rest.pop(0)
+    return dataset_dir, engine
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]) if len(sys.argv) > 1 else main())
+    dataset, tts = parse_argv(sys.argv[1:])
+    cfg_override: Dict[str, Any] = {}
+    if tts:
+        cfg_override["tts_engine"] = tts
+    if cfg_override:
+        path = Path(dataset) / "job_config.json"
+        merged = json.loads(path.read_text()) if path.is_file() else {}
+        merged.update(cfg_override)
+        sys.exit(main(dataset, merged))
+    sys.exit(main(dataset))

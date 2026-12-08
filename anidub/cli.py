@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional
 
 from . import config as config_mod
 from . import kaggle_runner as runner
+from . import lightning_runner as lightning
+from .settings_store import ENGINES, SettingsStore
 from .utils import (AniDubError, ascii_safe, download_url, ensure_dir, ffprobe_meta,
                     human_bytes, is_url, log, new_job_id, read_json, sanitize_name,
                     sha256_file, warn, which, write_json)
@@ -40,16 +42,42 @@ def build_parser() -> argparse.ArgumentParser:
     dub.add_argument("--max-segments", type=int, default=0,
                      help="truncate the job to N translated segments (smoke test)")
     dub.add_argument("--poll", type=int, default=60, help="poll interval seconds")
+    dub.add_argument("--backend", default="kaggle", choices=["kaggle", "lightning"],
+                     help="where the heavy pipeline runs (lightning = free T4 studio)")
+    dub.add_argument("--tts", default=None, choices=list(ENGINES),
+                     help="voice engine for this run (overrides the saved setting)")
 
     status = subs.add_parser("status", help="show job progress")
     status.add_argument("--job", required=True, help="job id under work/")
     status.add_argument("--remote", action="store_true", help="also query the Kaggle kernel")
 
     subs.add_parser("check", help="verify VPS dependencies and configuration")
+
+    setup = subs.add_parser("lightning-setup",
+                            help="prepare the free CPU studio (installs models, no GPU credits)")
+    setup.add_argument("--studio", default="anidub-studio", help="studio name")
+
+    doctor = subs.add_parser("lightning-doctor", help="check whether the key can create studios")
+    doctor.add_argument("--probe-studio", action="store_true",
+                        help="also create and immediately stop a CPU studio")
+
+    web = subs.add_parser("web", help="run the studio dashboard")
+    web.add_argument("--host", default="127.0.0.1", help="bind address")
+    web.add_argument("--port", type=int, default=8791, help="bind port")
     return parser
 
 
+def _settings() -> Dict[str, Any]:
+    """Saved studio settings (dashboard / AI chat) merged over the env defaults."""
+    try:
+        return SettingsStore(Path(__file__).resolve().parent.parent / "config" / "settings.json").load()
+    except Exception:  # noqa: BLE001 - a broken settings file must not block a dub
+        warn("config/settings.json unreadable; using defaults")
+        return {}
+
+
 def _job_config(cfg: config_mod.Config, args: argparse.Namespace, out_name: str) -> Dict[str, Any]:
+    settings = _settings()
     return {
         "source_lang": args.lang,
         "target_lang": args.target,
@@ -61,6 +89,13 @@ def _job_config(cfg: config_mod.Config, args: argparse.Namespace, out_name: str)
         "llm_timeout_seconds": cfg.get_int("LLM_TIMEOUT_SECONDS", 180),
         "llm_batch_segments": cfg.get_int("LLM_BATCH_SEGMENTS", 40),
         "exaggeration_default": cfg.get_float("TTS_EXAGGERATION_DEFAULT", 0.5),
+        "tts_engine": getattr(args, "tts", None) or settings.get("tts_engine") or "chatterbox",
+        "exaggeration": settings.get("exaggeration", 0.5),
+        "cfg_weight": settings.get("cfg_weight", 0.5),
+        "bgm_duck_db": settings.get("bgm_duck_db", -18.0),
+        "duck_db": settings.get("bgm_duck_db", cfg.get_float("DUCK_DB", -18.0)),
+        "speed_max": settings.get("speed_max", cfg.get_float("ATEMPO_MAX", 1.25)),
+        "auto_stop_minutes": settings.get("auto_stop_minutes", 2),
         "atempo_min": cfg.get_float("ATEMPO_MIN", 0.9),
         "atempo_max": cfg.get_float("ATEMPO_MAX", 1.25),
         "target_lufs": cfg.get_float("TARGET_LUFS", -16.0),
@@ -105,6 +140,9 @@ def cmd_dub(cfg: config_mod.Config, args: argparse.Namespace) -> int:
     out_path = Path(args.out).expanduser().resolve() if args.out else \
         cfg.output_dir() / ("%s_%s.mp4" % (job_id, (args.target or "hi")))
 
+    if getattr(args, "backend", "kaggle") == "lightning":
+        return cmd_dub_lightning(cfg, args, job_id, job_dir, media, job_config, out_path)
+
     ready, missing = check_environment(cfg, need_kaggle=not args.dry_run)
     if not ready:
         for line in missing:
@@ -129,6 +167,7 @@ def cmd_dub(cfg: config_mod.Config, args: argparse.Namespace) -> int:
 
     state.update({
         "job_id": job_id,
+        "backend": "kaggle",
         "media": str(media),
         "media_sha256": sha256_file(media),
         "media_meta": meta,
@@ -234,6 +273,128 @@ def cmd_check(cfg: config_mod.Config) -> int:
     return 1
 
 
+def _lightning_keys(cfg: config_mod.Config) -> List[Dict[str, str]]:
+    root = Path(__file__).resolve().parent.parent
+    return lightning.load_keys(root / ".env", root / "config" / "lightning_keys.csv")
+
+
+def cmd_lightning_setup(cfg: config_mod.Config, args: argparse.Namespace) -> int:
+    keys = _lightning_keys(cfg)
+    log("lightning: using account '%s' (no GPU credits are spent in setup)" % keys[0]["name"])
+    session = lightning.LightningSession(keys[0]["api_key"], studio_name=args.studio,
+                                        idle_seconds=lightning.DEFAULT_IDLE_SECONDS,
+                                        heartbeat=lambda message: log("lightning: " + message))
+    result = lightning.lightning_setup(session)
+    for step in result.get("steps", []):
+        print("step     : %-16s %s" % (step["step"], "ok" if step["ok"] else "FAILED"))
+    print("result   : %s" % ("READY" if result["ok"] else "INCOMPLETE"))
+    return 0 if result.get("ok") else 1
+
+
+def cmd_lightning_doctor(cfg: config_mod.Config, args: argparse.Namespace) -> int:
+    keys = _lightning_keys(cfg)
+    for entry in keys:
+        report = lightning.account_report(entry["api_key"])
+        print("account  : %s" % entry["name"])
+        print("user     : %s" % (report.get("username") or "-"))
+        print("signup   : %s" % ("complete" if report.get("signup_complete") else "INCOMPLETE"))
+        print("teamspace: %s" % (", ".join(report.get("teamspaces") or []) or "none"))
+        print("verdict  : %s" % ("ready" if report.get("ok") else report.get("hint", "not ready")))
+        if report.get("ok") and args.probe_studio:
+            session = lightning.LightningSession(entry["api_key"], studio_name="anidub-probe",
+                                                 idle_seconds=60)
+            try:
+                session.start("cpu", ready_timeout=180)
+                print("probe    : CPU studio started and stopped")
+            finally:
+                session.stop()
+    return 0
+
+
+def cmd_web(cfg: config_mod.Config, args: argparse.Namespace) -> int:
+    import uvicorn
+
+    log("anidub web on http://%s:%d" % (args.host, args.port))
+    uvicorn.run("anidub.web.app:app", host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def _duck_out(cfg: config_mod.Config, args: argparse.Namespace, job_id: str) -> Path:
+    out_name = "final_%s.mp4" % (args.target or "hi")
+    return Path(args.out).expanduser().resolve() if args.out else \
+        cfg.output_dir() / ("%s_%s.mp4" % (job_id, (args.target or "hi")))
+
+
+def cmd_dub_lightning(cfg: config_mod.Config, args: argparse.Namespace, job_id: str,
+                      job_dir: Path, media: Path, job_config: Dict[str, Any],
+                      out_path: Path) -> int:
+    keys = _lightning_keys(cfg)
+    idle_seconds = int(job_config.get("auto_stop_minutes", 2)) * 60
+    session = lightning.LightningSession(
+        keys[0]["api_key"], idle_seconds=idle_seconds,
+        heartbeat=lambda message: log("lightning: " + message))
+    remote_root = lightning.REMOTE_ROOT
+    remote_job = "%s/jobs/%s" % (remote_root, job_id)
+    try:
+        log("lightning: preparing free-CPU studio (setup only, no GPU credits)")
+        setup = lightning.lightning_setup(session)
+        if not setup.get("ok"):
+            raise lightning.LightningError("studio setup incomplete: %s" % setup.get("steps"))
+
+        log("lightning: uploading media and job config")
+        session.run("mkdir -p %s/input %s/run" % (remote_job, remote_job), timeout=300)
+        session.upload_file(media, "%s/input/%s" % (remote_job, media.name))
+        job_config_with_media = dict(job_config)
+        job_config_with_media["media_filename"] = media.name
+        local_cfg = job_dir / "job_config.json"
+        write_json(local_cfg, job_config_with_media)
+        session.upload_file(local_cfg, "%s/job_config.json" % remote_job)
+
+        log("lightning: waking T4 and running the six stages")
+        run = lightning.run_remote_job(session, job_id, str(job_config.get("tts_engine") or "chatterbox"))
+        if not run.get("ok"):
+            log("remote output: %s" % run.get("output", "")[-1200:])
+            raise lightning.LightningError("remote pipeline failed; see output above")
+
+        out_dir = ensure_dir(job_dir / "out" / "final")
+        engines = [e for e in ("chatterbox", "voxcpm2", "omnivoice")
+                   if job_config.get("tts_engine") in (e, "all")]
+        produced: List[Path] = []
+        for engine in engines:
+            for suffix in ("mp4", "wav"):
+                remote = "%s/run/final/%s.%s" % (remote_job, engine, suffix)
+                local = out_dir / ("%s.%s" % (engine, suffix))
+                try:
+                    session.download_file(remote, local)
+                    produced.append(local)
+                except Exception as exc:  # noqa: BLE001
+                    log("download skipped %s: %s" % (remote, ascii_safe(exc)[:120]))
+        mp4s = [p for p in produced if p.suffix == ".mp4"]
+        if not mp4s:
+            raise lightning.LightningError("pipeline finished but no mp4 was downloaded")
+        ensure_dir(out_path.parent)
+        shutil.copy2(mp4s[0], out_path)
+
+        log("lightning: cleaning studio temp media (10 GB free-tier limit)")
+        session.run("find %s -maxdepth 2 -name '*.mp4' -delete; "
+                    "find %s/run/tts -name '*.wav' -delete" % (remote_job, remote_job), timeout=300)
+    except lightning.LightningError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - keep the CLI message clean, never a raw traceback
+        raise lightning.LightningError("lightning run failed: %s" % ascii_safe(exc)[:300]) from exc
+    finally:
+        session.stop()
+
+    state_path = job_dir / "state.json"
+    state = read_json(state_path, {"job_id": job_id})
+    state.update({"status": "done", "output": str(out_path), "backend": "lightning",
+                  "output_sha256": sha256_file(out_path), "updated": time.time()})
+    write_json(state_path, state)
+    log("done: %s (%s)" % (out_path, human_bytes(out_path.stat().st_size)))
+    print(out_path)
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -243,6 +404,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return cmd_check(cfg)
         if args.command == "status":
             return cmd_status(cfg, args)
+        if args.command == "lightning-setup":
+            return cmd_lightning_setup(cfg, args)
+        if args.command == "lightning-doctor":
+            return cmd_lightning_doctor(cfg, args)
+        if args.command == "web":
+            return cmd_web(cfg, args)
         return cmd_dub(cfg, args)
     except AniDubError as exc:
         warn(str(exc))
