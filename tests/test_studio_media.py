@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from anidub import jobs, kaggle_runner, lightning_runner
+from anidub import jobs, kaggle_runner, lightning_runner, media
 from anidub.config import KaggleKey
 from anidub.settings_store import SettingsStore, default_settings
 from anidub.web import app as web
@@ -64,6 +64,37 @@ def test_upload_metadata_and_intact_original_range(tmp_path, monkeypatch):
     assert original.status_code == 206 and original.content == source_bytes[:4]
     assert original.headers["content-disposition"].startswith("inline")
     assert client.get(latest["outputs"][0]["video"]).content == b"dub output"
+
+
+def test_youtube_duration_reads_only_numeric_watch_metadata(monkeypatch):
+    class WatchPage:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def iter_content(self, _):
+            yield b'<meta name="title" content="A title"><meta itemprop="du'
+            yield b'ration" content="PT1H2M3S">'
+
+    calls = []
+
+    def watch(url, **options):
+        assert options["stream"] and not options["allow_redirects"]
+        calls.append(url)
+        return WatchPage()
+
+    def no_fallback(*_args, **_kwargs):
+        pytest.fail("The extractor is unnecessary when the watch page has a duration")
+
+    monkeypatch.setattr(media.requests, "get", watch)
+    monkeypatch.setattr(media.subprocess, "run", no_fallback)
+    assert media.youtube_duration("not a single video") is None
+    assert media.youtube_duration("AaBbCcDd123") == 3723
+    assert calls == ["https://www.youtube.com/watch?v=AaBbCcDd123"]
 
 
 def test_cancel_refuses_a_stale_job_id_and_keeps_legacy_contract(tmp_path, monkeypatch):

@@ -23,7 +23,7 @@ Deployment: http://100.79.64.124:8797 via `anidub-web.service` (Tailscale)
 ## Verification
 
 - Restarted `anidub-web.service`; the dashboard and API health returned HTTP 200.
-- Full pytest suite: 122 passed, 0 skipped with isolated Gradio test dependencies.
+- Full pytest suite: 123 passed, 0 skipped with isolated Gradio test dependencies.
 - Chrome: no page overflow at 360, 390, 430, 900, or 1280px in either theme.
   Axe reported zero violations across all four tabs at 390 and 1280px.
 - Lowest audited text contrast: 4.57:1 light and 5.01:1 dark. White on
@@ -31,6 +31,8 @@ Deployment: http://100.79.64.124:8797 via `anidub-web.service` (Tailscale)
 - A local fixture with playable media verified upload, URL previews, live
   states, cancel, copied logs, synced playback, downloads, speaker samples,
   all three takes, and chat updates. CLI help and environment checks passed.
+- A public YouTube link returned its duration from the watch page metadata.
+  Chrome screenshots are saved under `work/studio-qa/`.
 
 ## Provider limits
 

@@ -7,12 +7,18 @@ import math
 import re
 import shutil
 import subprocess
+import time
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import requests
+
 
 YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
+WATCH_DURATION = re.compile(
+    rb"""<meta\b[^>]*\bitemprop=["']duration["'][^>]*>""", re.IGNORECASE)
+DURATION_CONTENT = re.compile(rb"""(?:\s)content=["']P(?:T(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)["']""")
 VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
                ".webm": "video/webm", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
                ".mpeg": "video/mpeg", ".mpg": "video/mpeg", ".ogv": "video/ogg"}
@@ -62,13 +68,36 @@ def youtube_duration(key: str) -> float | None:
 
 @lru_cache(maxsize=128)
 def _youtube_duration(key: str) -> float:
+    command = _youtube_command(key)
+    url = "https://www.youtube.com/watch?v=" + key
+    try:
+        with requests.get(url, stream=True, allow_redirects=False, timeout=(3, 3)) as response:
+            if response.status_code == 200:
+                page = bytearray()
+                deadline = time.monotonic() + 4
+                for chunk in response.iter_content(16 * 1024):
+                    offset = max(0, len(page) - 512)
+                    page.extend(chunk)
+                    marker = WATCH_DURATION.search(page, offset)
+                    if marker:
+                        duration = DURATION_CONTENT.search(marker[0])
+                        if duration:
+                            h, m, s = (int(part or b"0") for part in duration.groups())
+                            value = duration_value(h * 3600 + m * 60 + s)
+                            if value is not None:
+                                return value
+                        break
+                    if len(page) >= 2 * 1024 * 1024 or time.monotonic() >= deadline:
+                        break
+    except requests.RequestException:
+        pass
     # Capture the one numeric field. Titles, extractor errors and transcripts are discarded.
-    command = _youtube_command(key) + [
+    command += [
         "--simulate", "--socket-timeout", "4", "--retries", "0", "--print", "%(duration)s",
-        "https://www.youtube.com/watch?v=" + key,
+        url,
     ]
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=12, check=True)
+                            timeout=7, check=True)
     value = duration_value(result.stdout.strip())
     if value is None:
         raise ValueError("video duration unavailable")
