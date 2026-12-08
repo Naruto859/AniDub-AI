@@ -237,23 +237,24 @@ def build_kernel_dir(job_dir: Path, owner: str, slug: str, dataset_slug: str,
         "    raise SystemExit(run_pipeline.main(str(DATASET), cfg))\n"
     )
     (kernel_dir / "main.py").write_text(entry, encoding="utf-8")
+    use_gpu = accelerator.strip().lower() not in ("", "cpu", "none")
+    meta = {
+        "id": "%s/%s" % (owner, slug),
+        "title": "AniDub worker",
+        "code_file": "main.py",
+        "language": "python",
+        "kernel_type": "script",
+        "is_private": True,
+        "enable_gpu": use_gpu,
+        "enable_internet": bool(enable_internet),
+        "dataset_sources": ["%s/%s" % (owner, dataset_slug)],
+        "competition_sources": [],
+        "kernel_sources": [],
+    }
+    if use_gpu:
+        meta["machine_shape"] = accelerator
     (kernel_dir / "kernel-metadata.json").write_text(
-        json.dumps({
-            "id": "%s/%s" % (owner, slug),
-            "title": "AniDub worker",
-            "code_file": "main.py",
-            "language": "python",
-            "kernel_type": "script",
-            "is_private": True,
-            "enable_gpu": True,
-            "enable_internet": bool(enable_internet),
-            "machine_shape": accelerator,
-            "dataset_sources": ["%s/%s" % (owner, dataset_slug)],
-            "competition_sources": [],
-            "kernel_sources": [],
-        }, indent=1),
-        encoding="utf-8",
-    )
+        json.dumps(meta, indent=1), encoding="utf-8")
     return kernel_dir
 
 
@@ -282,8 +283,16 @@ def push_dataset(dataset_dir: Path, key: KaggleKey, update: bool = True) -> str:
             if not any(mark in text for mark in ("404", "403", "not found", "forbidden", "does not exist")):
                 raise
             log("dataset version failed (%s); creating it instead" % str(exc)[:80])
-    proc = _cli(["datasets", "create", "-p", str(dataset_dir), "--dir-mode", "zip"], key)
-    return (proc.stdout or "").strip().splitlines()[-1] if proc.stdout else "ok"
+    try:
+        proc = _cli(["datasets", "create", "-p", str(dataset_dir), "--dir-mode", "zip"], key)
+        return (proc.stdout or "").strip().splitlines()[-1] if proc.stdout else "ok"
+    except KaggleError as exc:
+        text = str(exc).lower()
+        if any(mark in text for mark in ("already exist", "409", "conflict", "403", "forbidden")):
+            log("dataset already on Kaggle with this exact content; reusing it "
+                "(%s)" % str(exc)[:70])
+            return "unchanged"
+        raise
 
 
 def push_kernel(kernel_dir: Path, key: KaggleKey) -> str:
