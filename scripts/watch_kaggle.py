@@ -44,6 +44,8 @@ def main():
     env = dict(os.environ)
     env.update(key_env())
     deadline = time.time() + 6 * 3600
+    seen_live = False
+    time.sleep(120)  # a fresh push reports the previous run's terminal state for a while
     while time.time() < deadline:
         code, out = run([KAGGLE, "kernels", "status", ref], env)
         text = out.strip().splitlines()[-1] if out.strip() else "?"
@@ -53,7 +55,9 @@ def main():
                 state = token
                 break
         write_status(kernel=ref, state=state, raw=text[:200])
-        if state in DONE_STATES:
+        if state in ("RUNNING", "QUEUED"):
+            seen_live = True
+        if state in DONE_STATES and seen_live:
             OUT_DIR.mkdir(parents=True, exist_ok=True)
             code, out = run([KAGGLE, "kernels", "output", ref, "-p", str(OUT_DIR),
                              "--force"], env, timeout=300)
