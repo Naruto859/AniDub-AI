@@ -1,18 +1,20 @@
-import { api, byId, element, fill, icon, link, post, safeText, settingChange, setupSettings, timecode, toast, ENGINE_NAME } from "./controls.js";
-import { setupSource } from "./source.js";
-import { emptyState, jobTakes, setupPlayback } from "./playback.js";
+import { api, byId, element, fill, icon, link, post, safeText, settingChange, setupSettings, timecode, toast, ENGINE_NAME } from "./controls.js?v=cinema";
+import { setupSource } from "./source.js?v=cinema";
+import { emptyState, jobTakes, setupPlayback } from "./playback.js?v=cinema";
 
 const STAGES = [
-  ["Music separation", "Separating anime music and SFX..."],
-  ["Speaker detection", "Detecting speakers and assigning voices..."],
-  ["Overlap separation", "Separating voices that speak over each other..."],
-  ["Transcription", "Transcribing the original dialogue..."],
-  ["Hindi translation", "Translating to anime-style Hindi..."],
-  ["Voice cloning", "Cloning character voices and mixing the dub..."],
+  ["Music Split", "Separating music and sound effects..."],
+  ["Speakers", "Detecting speakers and assigning voices..."],
+  ["Overlap", "Separating overlapping dialogue..."],
+  ["Transcribe", "Transcribing the original dialogue..."],
+  ["Hindi", "Translating dialogue into Hindi..."],
+  ["Voice Clone", "Cloning character voices and mixing the dub..."],
 ];
 const ACTIVE = new Set(["queued", "running"]);
 const stageTiles = [...byId("steps").children];
 const nav = [...document.querySelectorAll(".nav-tab")];
+const navList = document.querySelector(".navigation");
+const navIndicator = navList.querySelector(".nav-indicator");
 const desktop = matchMedia("(min-width: 900px)");
 const state = { job: null, settings: { tts_engine: "chatterbox" }, provider: "", starting: false, cancelling: false };
 let view = "studio";
@@ -27,14 +29,21 @@ let announcedGpu = "";
 let lastHistory;
 let lastLogs;
 let lastCancelError = "";
+let logJob = "";
+let logLines = [];
+const logCursor = element("span", "log-cursor");
+logCursor.setAttribute("aria-hidden", "true");
 
 const playback = setupPlayback();
 const source = setupSource(refreshActions);
 const settings = setupSettings(saveSettings);
 
-function setView(next, focus = true) {
+function setView(next, focus = true, animate = false, writeHash = true) {
   if (view !== next) playback.pause();
   view = next;
+  navList.dataset.slide = String(animate);
+  navIndicator.style.setProperty("--nav-index", String(nav.findIndex(tab => tab.dataset.view === next)));
+  if (writeHash && location.hash !== "#" + next) history.replaceState(null, "", "#" + next);
   for (const tab of nav) {
     const selected = tab.dataset.view === next;
     tab.tabIndex = selected ? 0 : -1;
@@ -48,13 +57,23 @@ function setView(next, focus = true) {
 }
 
 function applyOrientation() {
-  document.querySelector(".navigation").setAttribute("aria-orientation", desktop.matches ? "vertical" : "horizontal");
+  navList.dataset.slide = "false";
+  navList.setAttribute("aria-orientation", desktop.matches ? "vertical" : "horizontal");
+}
+
+function syncView() {
+  const target = nav.find(tab => "#" + tab.dataset.view === location.hash);
+  setView(target?.dataset.view || "studio", false, false, false);
 }
 
 applyOrientation();
+syncView();
+window.addEventListener("hashchange", () => {
+  if (location.hash !== "#workspace") syncView();
+});
 desktop.addEventListener("change", applyOrientation);
 for (const [index, tab] of nav.entries()) {
-  tab.addEventListener("click", () => setView(tab.dataset.view));
+  tab.addEventListener("click", (event) => setView(tab.dataset.view, true, event.detail > 0));
   tab.addEventListener("keydown", (event) => {
     let move;
     if (event.key === (desktop.matches ? "ArrowDown" : "ArrowRight")) move = (index + 1) % nav.length;
@@ -68,6 +87,52 @@ for (const [index, tab] of nav.entries()) {
   });
 }
 
+function paintLogs(job, running) {
+  const lines = Array.isArray(job?.logs) ? job.logs.map(safeText) : [];
+  const activeId = job?.id || "";
+  const text = lines.join("\n");
+  const update = text !== lastLogs || activeId !== logJob || (!lines.length && running !== logCursor.isConnected);
+  const body = byId("logBody");
+  if (update) {
+    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 28;
+    let overlap = 0;
+    if (activeId === logJob && logLines.length) {
+      overlap = Math.min(logLines.length, lines.length);
+      while (overlap && !logLines.slice(-overlap).every((line, index) => line === lines[index])) overlap--;
+    }
+    logCursor.remove();
+    if (overlap) {
+      for (let index = logLines.length - overlap; index > 0; index--) body.firstElementChild.remove();
+      body.querySelectorAll(".fresh").forEach(line => line.classList.remove("fresh"));
+    } else {
+      body.replaceChildren();
+    }
+    if (lines.length) {
+      const batch = document.createDocumentFragment();
+      for (let index = overlap; index < lines.length; index++) {
+        const fresh = running && index >= lines.length - 4 && byId("logsBox").open;
+        const line = element("span", fresh ? "log-line fresh" : "log-line", lines[index]);
+        line.append("\n");
+        batch.append(line);
+      }
+      body.append(batch);
+    } else {
+      fill(body, running ? "Waiting for the first log line..." : "Waiting for a job...");
+    }
+    if (running) body.append(logCursor);
+    if (follow) body.scrollTop = body.scrollHeight;
+    fill(byId("logCount"), lines.length + (lines.length === 1 ? " line" : " lines"));
+    lastLogs = text;
+    logJob = activeId;
+    logLines = lines;
+  } else if (running && !logCursor.isConnected) {
+    body.append(logCursor);
+  } else if (!running) {
+    logCursor.remove();
+  }
+  byId("copyLogs").disabled = !lines.length;
+}
+
 function refreshActions() {
   const running = ACTIVE.has(state.job?.status);
   const stopRequested = state.cancelling || state.job?.cancel_requested === true;
@@ -78,6 +143,7 @@ function refreshActions() {
   fill(byId("startLabel"), state.starting ? "Starting Dubbing" : running ? "Dubbing in Progress" : "Start Dubbing");
   if (!running && !cancel.hidden && document.activeElement === cancel) start.focus();
   cancel.hidden = !running;
+  byId("sessionJump").hidden = !running;
   cancel.disabled = stopRequested;
   fill(byId("cancelLabel"), stopRequested ? "Cancelling..." : "Cancel Job");
   const hint = !state.connected ? "Waiting for the studio connection."
@@ -88,6 +154,8 @@ function refreshActions() {
             : source.path ? "Ready when you are." : "Add a source video to start a dub.";
   fill(byId("startHint"), hint);
 }
+
+byId("sessionJump").addEventListener("click", () => byId("progress-heading").focus({ preventScroll: true }));
 
 function configureSource() {
   source.configure({
@@ -161,7 +229,7 @@ function showJob(job) {
     const step = job?.stages?.[index];
     const mode = done ? "done" : step?.state === "done" ? "done"
       : step?.state === "failed" && !cancelled ? "failed"
-        : running && !preparing && index === rawIndex ? "active" : "pending";
+        : running && !preparing && (step?.state === "active" || (!step && index === rawIndex)) ? "active" : "pending";
     tile.dataset.state = mode;
     if (mode === "active") tile.setAttribute("aria-current", "step");
     else tile.removeAttribute("aria-current");
@@ -198,17 +266,7 @@ function showJob(job) {
     if (cancelError !== lastCancelError) toast(cancelError, true);
   }
   lastCancelError = cancelError;
-  const logs = Array.isArray(job?.logs) ? job.logs : [];
-  const text = logs.map(safeText).join("\n");
-  if (text !== lastLogs) {
-    lastLogs = text;
-    const body = byId("logBody");
-    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 28;
-    fill(body, text || (running ? "Waiting for the first log line..." : "Waiting for a job..."));
-    if (follow) body.scrollTop = body.scrollHeight;
-    fill(byId("logCount"), logs.length + (logs.length === 1 ? " line" : " lines"));
-  }
-  byId("copyLogs").disabled = !logs.length;
+  paintLogs(job, running);
   const logLink = byId("openLogs");
   logLink.hidden = !job?.id;
   if (job?.id) logLink.href = "/api/jobs/" + encodeURIComponent(job.id) + "/logs";

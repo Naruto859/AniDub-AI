@@ -6,13 +6,12 @@
   <meta name="theme-color" content="#06110C">
   <meta name="description" content="Preview, dub, and compare Hindi voice takes in AniDub AI Studio.">
   <title>AniDub AI | Dubbing Studio</title>
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <script src="/static/theme.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="/static/studio.css">
-  <script type="module" src="/static/studio.js"></script>
+  <link rel="icon" href="/static/favicon.svg?v=cinema" type="image/svg+xml">
+  <script src="/static/theme.js?v=cinema"></script>
+  <link rel="preload" href="/static/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/studio.css?v=cinema">
+  <script type="module" src="/static/studio.js?v=cinema"></script>
 </head>
 <body>
   <!-- Lucide icons, ISC license. -->
@@ -53,13 +52,13 @@
     <div class="topbar-inner">
       <div class="brand">
         <svg class="monogram" id="brandMark" viewBox="0 0 40 40" aria-hidden="true">
-          <rect width="40" height="40" rx="11" fill="#A31C1B"/>
-          <path d="M10 9.5 29.5 20 10 30.5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>
-          <g stroke="#fff" stroke-width="1.5" stroke-linecap="round">
-            <path d="M14 18v4"/><path d="M17.5 15v10"/><path d="M21 17v6"/><path d="M24.5 19v2"/>
-          </g>
+          <path class="mark-shell" d="M9 2.5h23l5.5 5.5v23L31 37.5H8L2.5 32V9Z"/>
+          <path class="mark-frame mark-forest" d="M8 16v-5a3 3 0 0 1 3-3h7"/>
+          <path class="mark-frame mark-red" d="M32 24v5a3 3 0 0 1-3 3h-7"/>
+          <path class="mark-play" d="m21 11 10 7a2.4 2.4 0 0 1 0 4l-10 7z"/>
+          <g class="mark-wave"><g><path d="M10 18v4"/></g><g><path d="M14.5 14.5v11"/></g><g><path d="M19 10.5v19"/></g></g>
         </svg>
-        <span class="brand-name">AniDub AI</span>
+        <span class="brand-name" translate="no">AniDub<span> AI</span></span>
         <span class="brand-divider" aria-hidden="true"></span>
         <span class="brand-context">Voice production</span>
       </div>
@@ -81,6 +80,7 @@
     <nav class="sidebar" aria-label="Workspace">
       <div class="sidebar-heading eyebrow">Workspace</div>
       <div class="navigation" role="tablist" aria-label="Workspace views">
+        <span class="nav-indicator" aria-hidden="true"></span>
         <button class="nav-tab" id="tab-studio" type="button" role="tab" aria-selected="true" aria-controls="view-studio" data-view="studio">
           <svg class="icon" aria-hidden="true"><use href="#i-clapperboard"/></svg><span>Studio</span>
         </button>
@@ -94,41 +94,42 @@
           <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span>
         </button>
       </div>
-      <div class="sidebar-foot">
-        <svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg>
-        <div><strong>Hindi Dubbing</strong><span class="muted">Production workspace</span></div>
-      </div>
+      <div class="sidebar-foot"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg><span>Hindi output</span></div>
     </nav>
 
     <main id="workspace" tabindex="-1">
       <section id="view-studio" role="tabpanel" aria-labelledby="tab-studio">
-        <div class="page-heading">
-          <div>
-            <p class="eyebrow page-kicker">Production / Studio</p>
-            <h1>Dubbing Studio</h1>
-            <p class="page-summary">Create a Hindi voice track that keeps the original music and sound effects.</p>
+        <div class="studio-hero">
+          <div class="hero-art" aria-hidden="true">
+            <img src="/static/studio-reel.webp" alt="" width="1200" height="620" fetchpriority="high">
+            <span class="hero-frame"><i></i><i></i><i></i><i></i></span>
+            <span class="hero-reel-id mono">REEL 01</span>
           </div>
-          <span class="technical-tag page-tag"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg> Hindi output</span>
+          <div class="hero-copy">
+            <h1><span>Dubbing</span> Studio</h1>
+            <p>Dub your video in Hindi. Keep the original music and sound effects.</p>
+            <div class="hero-format"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg><span>Hindi voice production</span></div>
+          </div>
         </div>
 
-        <div class="studio-grid">
-          <div class="stack">
-            <section class="panel source-panel" aria-labelledby="source-heading">
+        <div class="studio-grid panel">
+          <div class="console-column intake-column">
+            <section class="source-panel" aria-labelledby="source-heading">
               <div class="section-head">
                 <span class="section-number mono" aria-hidden="true">01</span>
-                <div><h2 id="source-heading">Source video</h2><p>Add the clip you want to dub.</p></div>
+                <div><h2 id="source-heading">Source Video</h2><p>Choose a file or paste a link.</p></div>
               </div>
               <button type="button" id="drop" class="drop" aria-describedby="formatHint">
                 <span class="drop-icon"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></span>
-                <span class="drop-label"><strong>Drop a video here</strong><span id="formatHint">MP4, MOV, or MKV</span></span>
+                <span class="drop-label"><strong>Drop a video here</strong><span id="formatHint" class="mono">MP4 / MOV / MKV</span></span>
                 <span class="browse-label">Browse files</span>
               </button>
-              <input id="fileInput" type="file" accept="video/*,.mkv,.mov" hidden>
+              <input id="fileInput" name="video" type="file" accept="video/*,.mkv,.mov" aria-label="Choose a video file" hidden>
 
               <form id="urlForm" class="url-pill" novalidate>
                 <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
                 <label class="sr-only" for="urlInput">Video URL</label>
-                <input id="urlInput" type="url" inputmode="url" placeholder="Paste a video or YouTube URL" autocomplete="off" spellcheck="false" aria-describedby="sourceError">
+                <input id="urlInput" name="video-url" type="url" inputmode="url" placeholder="Paste a video or YouTube URL" autocomplete="off" spellcheck="false" aria-describedby="sourceError">
                 <button class="url-button" type="submit" aria-label="Preview URL"><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
               </form>
               <p class="inline-error" id="sourceError" role="alert" hidden></p>
@@ -138,7 +139,6 @@
                   <div class="preview-frame" id="previewFrame" data-loading="false">
                     <svg class="icon" aria-hidden="true"><use href="#i-film"/></svg>
                     <video id="previewVideo" preload="metadata" muted playsinline aria-hidden="true"></video>
-                    <img id="previewImage" alt="" hidden>
                   </div>
                   <div class="preview-title">
                     <p class="eyebrow" id="sourceKind">Video preview</p>
@@ -149,7 +149,7 @@
                 </div>
                 <div id="transfer" class="transfer" hidden>
                   <div class="transfer-label"><span id="transferText">Preparing video</span><span class="mono" id="transferValue"></span></div>
-                  <progress id="transferBar" max="100" aria-label="Media preparation progress"></progress>
+                  <div class="transfer-meter"><progress id="transferBar" max="100" aria-label="Media preparation progress"></progress></div>
                 </div>
                 <dl class="preview-stats">
                   <div><dt>Duration</dt><dd id="durationValue">--:--</dd></div>
@@ -160,24 +160,24 @@
               </section>
             </section>
 
-            <section class="panel engine-panel" aria-labelledby="engine-heading">
+            <section class="engine-panel" aria-labelledby="engine-heading">
               <div class="section-head">
                 <span class="section-number mono" aria-hidden="true">02</span>
-                <div><h2 id="engine-heading">Voice engine</h2><p>Choose how your Hindi voices are rendered.</p></div>
+                <div><h2 id="engine-heading">Voice Engine</h2><p>Choose a voice engine for the dub.</p></div>
               </div>
               <fieldset class="engine-grid" id="engines">
                 <legend class="sr-only">Voice engine</legend>
                 <label class="engine">
                   <input type="radio" name="engine" value="chatterbox" checked>
-                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>Chatterbox</strong><span>Expressive tone</span></span>
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong translate="no">Chatterbox</strong><span>Expressive</span></span>
                 </label>
                 <label class="engine">
                   <input type="radio" name="engine" value="voxcpm2">
-                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>VoxCPM2</strong><span>Detailed voices</span></span>
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong translate="no">VoxCPM2</strong><span>Detailed</span></span>
                 </label>
                 <label class="engine">
                   <input type="radio" name="engine" value="omnivoice">
-                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>OmniVoice</strong><span>Clean cloning</span></span>
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong translate="no">OmniVoice</strong><span>Clean cloning</span></span>
                 </label>
                 <label class="engine">
                   <input type="radio" name="engine" value="all">
@@ -186,39 +186,64 @@
               </fieldset>
               <div class="job-actions" id="jobActions">
                 <button class="button primary" id="startBtn" type="button" aria-disabled="true" aria-describedby="startHint">
-                  <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="startLabel">Start Dubbing</span>
+                  <span class="start-copy"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="startLabel">Start Dubbing</span></span><svg class="icon start-arrow" aria-hidden="true"><use href="#i-arrow-right"/></svg>
                 </button>
                 <button class="button secondary cancel-button" id="cancelBtn" type="button" hidden>
                   <svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><span id="cancelLabel">Cancel Job</span>
                 </button>
               </div>
-              <p class="control-note muted" id="startHint">Add a source video to start a dub.</p>
+              <div class="action-notes">
+                <p class="control-note muted" id="startHint">Add a source video to start a dub.</p>
+                <a class="session-jump" id="sessionJump" href="#progress-heading" hidden>View Progress<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></a>
+              </div>
               <div id="cancelHelp" class="cancel-help" hidden>
                 <p class="inline-error" id="cancelError" role="alert"></p>
                 <a class="button compact" id="providerRun" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Open Kaggle run</a>
               </div>
             </section>
 
-            <details class="panel drawer advanced" id="advanced">
-              <summary><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Advanced settings</span><span class="drawer-meta mono" id="idleSetting">2 min idle stop</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+            <details class="drawer advanced" id="advanced">
+              <summary><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Advanced Settings</span><span class="drawer-meta mono" id="idleSetting">2 min idle stop</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="advanced-body" id="advBody"><p class="muted">Loading settings...</p></div>
+              <label class="motion-setting"><input type="checkbox" id="motionSetting" name="reduce-motion"> Reduce interface motion</label>
             </details>
           </div>
 
-          <div class="stack">
-            <section class="panel progress-panel" id="progressPanel" data-running="false" aria-labelledby="progress-heading">
+          <div class="console-column monitor-column">
+            <section class="output-panel" aria-labelledby="output-heading">
               <div class="section-head monitor-heading">
-                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></span>
-                <h2 id="progress-heading">Live session</h2>
+                <svg class="icon" aria-hidden="true"><use href="#i-film"/></svg>
+                <h2 id="output-heading">Output Monitor</h2>
+                <span class="technical-tag status-tag" id="outputTag" data-state="idle">Standby</span>
+              </div>
+              <div id="resultBody">
+                <div class="monitor-empty">
+                  <div class="monitor-frame" aria-hidden="true">
+                    <div class="monitor-scale mono"><span>SIGNAL PATH</span><span class="monitor-state">STANDBY</span></div>
+                    <svg viewBox="0 0 340 70" class="monitor-wave" fill="none" preserveAspectRatio="none">
+                      <path class="wave-axis" d="M0 35h340"/>
+                      <path class="wave-trace" d="M0 35h58l5-2 5 4 5-6 5 8 5-11 5 14 5-23 5 33 5-29 5 23 5-27 5 35 5-42 5 46 5-51 5 56 5-41 5 22 5-26 5 28 5-23 5 13 5-16 5 21 5-36 5 47 5-57 5 59 5-50 5 42 5-33 5 27 5-17 5 13 5-14 5 16 5-20 5 23 5-20 5 13 5-8 5 4 5-2h62"/>
+                    </svg>
+                    <div class="monitor-scale mono"><span>ORIGINAL</span><span>HINDI</span></div>
+                  </div>
+                  <p id="emptyOutputCopy">Your dub and downloads will appear here.</p>
+                </div>
+              </div>
+            </section>
+
+            <section class="progress-panel" id="progressPanel" data-running="false" aria-labelledby="progress-heading">
+              <div class="section-head monitor-heading">
+                <svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg>
+                <h2 id="progress-heading" tabindex="-1">Dubbing Pipeline</h2>
                 <span class="technical-tag status-tag" id="sessionTag" data-state="idle">Standby</span>
               </div>
               <ol class="stages" id="steps" aria-label="Dubbing stages">
-                <li data-state="pending"><span class="mono">01</span><span>Split</span><span class="sr-only">Music separation: waiting</span></li>
-                <li data-state="pending"><span class="mono">02</span><span>Cast</span><span class="sr-only">Speaker detection: waiting</span></li>
-                <li data-state="pending"><span class="mono">03</span><span>Overlap</span><span class="sr-only">Overlap separation: waiting</span></li>
-                <li data-state="pending"><span class="mono">04</span><span>ASR</span><span class="sr-only">Transcription: waiting</span></li>
-                <li data-state="pending"><span class="mono">05</span><span>Hindi</span><span class="sr-only">Hindi translation: waiting</span></li>
-                <li data-state="pending"><span class="mono">06</span><span>Clone</span><span class="sr-only">Voice cloning: waiting</span></li>
+                <li data-state="pending"><span class="stage-node" aria-hidden="true"><span class="mono">01</span><svg class="icon stage-check"><use href="#i-check"/></svg></span><span class="stage-label" aria-hidden="true">Music Split</span><span class="sr-only">Music split: waiting</span></li>
+                <li data-state="pending"><span class="stage-node" aria-hidden="true"><span class="mono">02</span><svg class="icon stage-check"><use href="#i-check"/></svg></span><span class="stage-label" aria-hidden="true">Speakers</span><span class="sr-only">Speakers: waiting</span></li>
+                <li data-state="pending"><span class="stage-node" aria-hidden="true"><span class="mono">03</span><svg class="icon stage-check"><use href="#i-check"/></svg></span><span class="stage-label" aria-hidden="true">Overlap</span><span class="sr-only">Overlap: waiting</span></li>
+                <li data-state="pending"><span class="stage-node" aria-hidden="true"><span class="mono">04</span><svg class="icon stage-check"><use href="#i-check"/></svg></span><span class="stage-label" aria-hidden="true">Transcribe</span><span class="sr-only">Transcribe: waiting</span></li>
+                <li data-state="pending"><span class="stage-node" aria-hidden="true"><span class="mono">05</span><svg class="icon stage-check"><use href="#i-check"/></svg></span><span class="stage-label" aria-hidden="true">Hindi</span><span class="sr-only">Hindi: waiting</span></li>
+                <li data-state="pending"><span class="stage-node" aria-hidden="true"><span class="mono">06</span><svg class="icon stage-check"><use href="#i-check"/></svg></span><span class="stage-label" aria-hidden="true">Voice Clone</span><span class="sr-only">Voice clone: waiting</span></li>
               </ol>
               <div class="activity" id="activity" data-state="idle">
                 <span class="equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
@@ -229,37 +254,22 @@
                 <span class="mono activity-time" id="elapsed" aria-hidden="true" hidden></span>
               </div>
               <details class="drawer logs" id="logsBox">
-                <summary><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Live logs</span><span class="drawer-meta mono" id="logCount">0 lines</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+                <summary><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Live Logs</span><span class="drawer-meta mono" id="logCount">0 lines</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
                 <div class="log-inner">
                   <div class="log-actions">
                     <button class="button compact" type="button" id="copyLogs" disabled><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Logs</button>
                     <a class="button compact" id="openLogs" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Full log</a>
                   </div>
-                  <pre id="logBody">Waiting for a job...</pre>
+                  <pre id="logBody" tabindex="0" aria-label="Job log">Waiting for a job...</pre>
                 </div>
               </details>
               <p class="backend-line muted"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span id="backendNote">Checking GPU provider...</span></p>
             </section>
 
-            <section class="panel output-panel" aria-labelledby="output-heading">
+            <section class="speaker-panel" id="speakerPanel" aria-labelledby="speaker-heading" hidden>
               <div class="section-head monitor-heading">
-                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-film"/></svg></span>
-                <h2 id="output-heading">Output monitor</h2>
-                <span class="technical-tag status-tag" id="outputTag" data-state="idle">Standby</span>
-              </div>
-              <div id="resultBody">
-                <div class="monitor-empty">
-                  <div class="monitor-frame" aria-hidden="true"><span class="frame-top mono">OUTPUT / 01</span><svg viewBox="0 0 144 42" class="monitor-wave" fill="none"><path d="M2 21h140M16 17v8m7-10v12m7-17v22m7-15v8m7-18v28m7-32v36m7-28v20m7-15v10m7-25v40m7-31v22m7-25v28m7-20v12m7-23v34m7-27v20m7-15v10m7-13v16m7-11v6"/></svg><span class="frame-bottom mono">A / B</span></div>
-                  <strong>No render yet</strong>
-                  <p class="muted">Your Hindi dub and downloads will appear here.</p>
-                </div>
-              </div>
-            </section>
-
-            <section class="panel speaker-panel" id="speakerPanel" aria-labelledby="speaker-heading" hidden>
-              <div class="section-head monitor-heading">
-                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg></span>
-                <h2 id="speaker-heading">Detected speakers</h2>
+                <svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>
+                <h2 id="speaker-heading">Detected Speakers</h2>
               </div>
               <div id="speakerBody" class="speaker-body"></div>
             </section>
@@ -268,18 +278,18 @@
       </section>
 
       <section id="view-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
-        <div class="page-heading"><div><p class="eyebrow page-kicker">Production / Compare</p><h1>Compare takes</h1><p class="page-summary">Hear how each engine handles the same scene.</p></div></div>
-        <section class="panel" aria-labelledby="compare-heading">
-          <div class="section-head monitor-heading"><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg></span><h2 id="compare-heading">Voice takes</h2><span class="technical-tag" id="takeCount">0 takes</span></div>
+        <div class="page-heading"><h1>Compare <span>Takes</span></h1><p class="page-summary">Hear how each engine handles the same scene.</p></div>
+        <section class="panel secondary-panel" aria-labelledby="compare-heading">
+          <div class="section-head monitor-heading"><svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg><h2 id="compare-heading">Voice Takes</h2><span class="technical-tag" id="takeCount">0 takes</span></div>
           <div id="compareBody"></div>
           <button class="button secondary" type="button" id="chooseCompare"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>Set up a comparison</button>
         </section>
       </section>
 
       <section id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-        <div class="page-heading"><div><p class="eyebrow page-kicker">Production / AI Chat</p><h1>Settings assistant</h1><p class="page-summary">Describe how you want the next dub to sound.</p></div></div>
-        <section class="panel chat-panel" aria-labelledby="chat-heading">
-          <div class="section-head monitor-heading"><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg></span><h2 id="chat-heading">Studio assistant</h2><span class="technical-tag mono">particle</span></div>
+        <div class="page-heading"><h1>Settings <span>Assistant</span></h1><p class="page-summary">Describe how you want the next dub to sound.</p></div>
+        <section class="panel secondary-panel chat-panel" aria-labelledby="chat-heading">
+          <div class="section-head monitor-heading"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg><h2 id="chat-heading">Studio Assistant</h2><span class="technical-tag mono" translate="no">particle</span></div>
           <div class="chat-body" id="chatBody" role="log" aria-labelledby="chat-heading" tabindex="0">
             <div class="message assistant-message"><p>I can tune the voice, switch engines, or adjust the background mix. Tell me what you want to hear in your next take.</p></div>
           </div>
@@ -291,16 +301,16 @@
           </div>
           <form class="chat-form" id="chatForm">
             <label for="chatInput" class="sr-only">Message the settings assistant</label>
-            <input id="chatInput" type="text" placeholder="Ask about the next dub..." autocomplete="off" required>
+            <input id="chatInput" name="message" type="text" placeholder="Ask about the next dub..." autocomplete="off" required>
             <button class="button primary send-button" type="submit" id="chatSend" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
           </form>
         </section>
       </section>
 
       <section id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
-        <div class="page-heading"><div><p class="eyebrow page-kicker">Production / History</p><h1>Run history</h1><p class="page-summary">Revisit your latest job, logs, and exports.</p></div></div>
-        <section class="panel" aria-labelledby="history-heading">
-          <div class="section-head monitor-heading"><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></span><h2 id="history-heading">Latest run</h2></div>
+        <div class="page-heading"><h1>Run <span>History</span></h1><p class="page-summary">Revisit your latest job, logs, and exports.</p></div>
+        <section class="panel secondary-panel" aria-labelledby="history-heading">
+          <div class="section-head monitor-heading"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><h2 id="history-heading">Latest Run</h2></div>
           <div id="historyBody"></div>
         </section>
       </section>

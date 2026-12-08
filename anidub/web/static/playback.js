@@ -1,4 +1,5 @@
-import { byId, element, fill, icon, link, outputUrl, toast, ENGINE_NAME } from "./controls.js";
+import { byId, element, fill, icon, link, outputUrl, toast, ENGINE_NAME } from "./controls.js?v=cinema";
+import { attachBuffer, setupSpectrum } from "./spectrum.js?v=cinema";
 
 export function emptyState(glyph, title, description) {
   const box = element("div", "empty-state");
@@ -20,6 +21,47 @@ function makeVideo(src, label) {
   video.setAttribute("aria-label", label);
   video.src = src;
   return video;
+}
+
+let cueSource;
+let cueText;
+
+function captionText(url) {
+  if (cueSource !== url) {
+    cueSource = url;
+    cueText = fetch(url).then(async (response) => {
+      if (!response.ok || Number(response.headers.get("content-length")) > 1024 * 1024) return "";
+      const source = (await response.text()).replace(/\r\n?/g, "\n").trim();
+      if (source.length > 1024 * 1024) return "";
+      const pattern = /^(\d{2,}:\d{2}:\d{2})[,.](\d{3}) --> (\d{2,}:\d{2}:\d{2})[,.](\d{3})(?: .*)?$/;
+      const cues = [];
+      for (const block of source.split(/\n[ \t]*\n/)) {
+        const [, time, ...copy] = block.split("\n");
+        const match = pattern.exec(time || "");
+        if (match && copy.length) {
+          const text = copy.join("\n").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          cues.push(match[1] + "." + match[2] + " --> " + match[3] + "." + match[4] + "\n" + text);
+        }
+      }
+      return cues.length ? "WEBVTT\n\n" + cues.join("\n\n") : "";
+    }).catch(() => "");
+  }
+  return cueText;
+}
+
+async function addCaptions(video, url, signal) {
+  const src = outputUrl(url);
+  if (!src) return;
+  const text = await captionText(src);
+  if (!text || signal.aborted) return;
+  const track = element("track");
+  track.kind = "captions";
+  track.label = "English";
+  track.srclang = "en";
+  track.src = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+  signal.addEventListener("abort", () => URL.revokeObjectURL(track.src), { once: true });
+  video.append(track);
+  if (video.dataset.captions === "true") track.track.mode = "showing";
 }
 
 function appendExports(box, take, subtitles) {
@@ -52,6 +94,10 @@ export function setupPlayback() {
   let compareKey;
   let sample = null;
   let sampleButton = null;
+  let outputSpectrum;
+  let compareSpectra = [];
+  let outputCaptions;
+  let compareCaptions;
 
   function pauseSample() {
     if (sample) sample.pause();
@@ -77,9 +123,15 @@ export function setupPlayback() {
     const box = byId("resultBody");
     const tag = byId("outputTag");
     box.querySelectorAll("video").forEach((video) => video.pause());
+    outputSpectrum?.destroy();
+    outputCaptions?.abort();
     if (job?.status !== "done" || !take) {
-      tag.dataset.state = "idle";
-      fill(tag, "Standby");
+      const working = ["queued", "running"].includes(job?.status);
+      tag.dataset.state = working ? "active" : "idle";
+      fill(tag, working ? "Rendering" : "Standby");
+      fill(emptyMonitor.querySelector(".monitor-state"), working ? "RENDERING" : "STANDBY");
+      fill(emptyMonitor.querySelector("#emptyOutputCopy"),
+        working ? "Your dub will appear when this session finishes." : "Your dub and downloads will appear here.");
       box.replaceChildren(emptyMonitor);
       return;
     }
@@ -95,8 +147,17 @@ export function setupPlayback() {
       original.addEventListener("play", () => pause(original));
       frame.append(original);
     }
+    const videoTracks = original ? [hindi, original] : [hindi];
+    outputSpectrum = setupSpectrum();
+    outputCaptions = new AbortController();
+    for (const track of videoTracks) {
+      outputSpectrum.attach(track);
+      addCaptions(track, take.subtitles || job.subtitles, outputCaptions.signal);
+    }
+    attachBuffer(frame, videoTracks);
     const toolbar = element("div", "player-toolbar");
     const switcher = element("div", "audio-switch");
+    switcher.dataset.track = "hindi";
     switcher.setAttribute("role", "group");
     switcher.setAttribute("aria-label", "Playback audio");
     const originalButton = audioButton("Original", false);
@@ -112,11 +173,12 @@ export function setupPlayback() {
     let active = hindi;
     let pending = null;
     let generation = 0;
-    function select(target) {
+    function select(target, animate) {
       if (!target || (active === target && !pending)) return;
       const snapshot = pending || {
         time: active.currentTime, playing: !active.paused && !active.ended,
         rate: active.playbackRate, volume: active.volume, muted: active.muted,
+        captions: [...active.textTracks].some(track => track.mode === "showing"),
       };
       const change = ++generation;
       pending = snapshot;
@@ -124,6 +186,8 @@ export function setupPlayback() {
       active.hidden = true;
       active = target;
       active.hidden = false;
+      switcher.dataset.track = target === hindi ? "hindi" : "original";
+      switcher.dataset.slide = String(animate);
       originalButton.setAttribute("aria-pressed", String(target === original));
       hindiButton.setAttribute("aria-pressed", String(target === hindi));
       const apply = () => {
@@ -134,6 +198,8 @@ export function setupPlayback() {
         target.playbackRate = snapshot.rate;
         target.volume = snapshot.volume;
         target.muted = snapshot.muted;
+        target.dataset.captions = String(snapshot.captions);
+        if (target.textTracks[0]) target.textTracks[0].mode = snapshot.captions ? "showing" : "disabled";
         if (snapshot.playing && !frame.closest("[hidden]")) target.play().catch(() => {
           if (generation === change) fill(playbackNote, "Press play to resume at the same point.");
         });
@@ -152,11 +218,11 @@ export function setupPlayback() {
         ? "This browser could not play the original. Switch back to Hindi."
         : "This browser could not play the Hindi render. You can download the MP4.");
     }
-    originalButton.addEventListener("click", () => select(original));
-    hindiButton.addEventListener("click", () => select(hindi));
+    originalButton.addEventListener("click", (event) => select(original, event.detail > 0));
+    hindiButton.addEventListener("click", (event) => select(hindi, event.detail > 0));
     original?.addEventListener("error", () => playerError(original));
     hindi.addEventListener("error", () => playerError(hindi));
-    box.replaceChildren(frame, toolbar, playbackNote);
+    box.replaceChildren(frame, outputSpectrum.root, toolbar, playbackNote);
   }
 
   function speakers(job) {
@@ -210,6 +276,9 @@ export function setupPlayback() {
     compareKey = key;
     const box = byId("compareBody");
     box.querySelectorAll("video, audio").forEach((media) => media.pause());
+    compareSpectra.forEach(spectrum => spectrum.destroy());
+    compareSpectra = [];
+    compareCaptions?.abort();
     fill(byId("takeCount"), (comparison ? takes.length : 0) + (comparison && takes.length === 1 ? " take" : " takes"));
     byId("chooseCompare").hidden = comparison && (job?.status === "done" || job?.status === "running");
     if (!comparison || !takes.length) {
@@ -218,11 +287,14 @@ export function setupPlayback() {
         running ? "The completed takes will appear here." : "Choose Compare All 3 in Studio, then start a dub."));
       return;
     }
+    compareCaptions = new AbortController();
     const grid = element("div", "take-grid");
     takes.forEach((take) => {
       const tile = element("article", "take");
       const name = engineLabel(take.engine);
-      tile.append(element("h3", "", name));
+      const title = element("h3", "", name);
+      title.translate = false;
+      tile.append(title);
       const video = outputUrl(take.video);
       const audio = outputUrl(take.audio);
       if (video || audio) {
@@ -234,7 +306,19 @@ export function setupPlayback() {
           player.setAttribute("aria-label", name + " Hindi take");
         }
         player.addEventListener("play", () => pause(player));
-        tile.append(player);
+        const spectrum = setupSpectrum();
+        spectrum.attach(player);
+        compareSpectra.push(spectrum);
+        if (video) {
+          const frame = element("div", "player-frame");
+          frame.append(player);
+          attachBuffer(frame, [player]);
+          addCaptions(player, take.subtitles || job.subtitles, compareCaptions.signal);
+          tile.append(frame);
+        } else {
+          tile.append(player);
+        }
+        tile.append(spectrum.root);
       }
       const exports = element("div", "exports");
       appendExports(exports, take, job.subtitles);

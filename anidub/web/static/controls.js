@@ -125,6 +125,7 @@ export function setupSettings(onSave) {
       const help = element("p", "", description);
       const control = element(field.kind === "choice" ? "select" : "input");
       control.id = "setting-" + key;
+      control.name = key;
       name.htmlFor = control.id;
       help.id = control.id + "-help";
       control.setAttribute("aria-describedby", help.id);

@@ -1,4 +1,4 @@
-import { api, byId, fill, mediaUrl, safeText, timecode } from "./controls.js";
+import { api, byId, fill, mediaUrl, safeText, timecode } from "./controls.js?v=cinema";
 
 const VIDEO_SUFFIX = /\.(mp4|mov|mkv|webm|m4v|avi|mpeg|mpg|ogv)$/i;
 const ENGINE_MULTIPLIER = { chatterbox: 1.6, voxcpm2: 2.0, omnivoice: 1.45, all: 3.7 };
@@ -19,7 +19,7 @@ export function setupSource(onChange) {
   const upload = byId("fileInput");
   const drop = byId("drop");
   const video = byId("previewVideo");
-  const image = byId("previewImage");
+  let image;
   const frame = byId("previewFrame");
   let current = null;
   let timer;
@@ -77,8 +77,8 @@ export function setupSource(onChange) {
     if (previous?.blob) URL.revokeObjectURL(previous.blob);
     video.removeAttribute("src");
     video.load();
-    image.removeAttribute("src");
-    image.hidden = true;
+    image?.remove();
+    image = null;
     delete frame.dataset.media;
     frame.dataset.loading = "false";
     byId("preview").hidden = true;
@@ -150,10 +150,17 @@ export function setupSource(onChange) {
   }
 
   function displayThumbnail(url) {
-    image.hidden = false;
+    image?.remove();
+    image = document.createElement("img");
+    image.id = "previewImage";
+    image.alt = "";
+    image.width = 160;
+    image.height = 90;
+    image.loading = "lazy";
+    image.addEventListener("error", (event) => event.currentTarget.remove(), { once: true });
     image.src = url;
+    frame.append(image);
   }
-  image.addEventListener("error", () => { image.hidden = true; });
 
   function selectFile(file) {
     clearTimeout(timer);
