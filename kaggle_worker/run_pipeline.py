@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -17,6 +18,7 @@ import stage3_overlap
 import stage4_asr
 import stage5_translate
 import stage6_mix
+import studio_exports
 
 # Kaggle writes under /kaggle/working; a Lightning studio uses its persistent disk.
 WORKDIR = Path(os.environ.get("ANIDUB_WORKDIR") or "/kaggle/working/anidub")
@@ -45,6 +47,7 @@ def run(dataset_dir: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
 
     for stage in common.STAGES:
         begin = time.time()
+        common.log("starting %s" % stage, stage)
         try:
             if stage == "stage1":
                 result = stage1_separate.separate(root, media)
@@ -59,9 +62,13 @@ def run(dataset_dir: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
                 diar = common.read_json(Path(dirs["diar"]) / "diarization.json", {})
                 result = stage4_asr.transcribe(root, Path(dirs["stems"]) / "vocals.wav", diar,
                                                cfg.get("source_lang") or "auto")
+                if cfg.get("studio_exports"):
+                    studio_exports.write_speakers(Path(dirs["final"]), result)
             elif stage == "stage5":
                 asr = common.read_json(Path(dirs["asr"]) / "segments.json", {})
                 result = stage5_translate.translate(root, asr, cfg)
+                if cfg.get("studio_exports"):
+                    studio_exports.write_subtitles(Path(dirs["final"]), asr, result)
             else:
                 lines = common.read_json(Path(dirs["tts"]) / "lines.json", {})
                 result = stage6_mix.synthesize_and_mix(root, media, lines, cfg)
@@ -93,7 +100,18 @@ def main(dataset_dir: str = "/kaggle/input/anidub-jobs",
     if not cfg:
         path = Path(dataset_dir) / "job_config.json"
         cfg = json.loads(path.read_text()) if path.is_file() else {}
-    status = run(dataset_dir, cfg)
+    finished = threading.Event()
+
+    def heartbeat() -> None:
+        while not finished.wait(20):
+            common.log("worker heartbeat", "pipeline")
+
+    if cfg.get("studio_exports"):
+        threading.Thread(target=heartbeat, daemon=True).start()
+    try:
+        status = run(dataset_dir, cfg)
+    finally:
+        finished.set()
     print(json.dumps({k: v for k, v in status.items() if k != "stages"}, indent=1))
     return 0 if status.get("ok") else 1
 

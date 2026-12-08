@@ -9,12 +9,18 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from threading import Event
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import parse_qs, quote, urlsplit
+
+import requests
 
 from .config import Config, KaggleKey
 from .utils import (AniDubError, ascii_safe, ensure_dir, human_bytes, log, read_json,
@@ -22,6 +28,7 @@ from .utils import (AniDubError, ascii_safe, ensure_dir, human_bytes, log, read_
 
 KAGGLE_API = "https://www.kaggle.com/api/v1"
 KERNEL_STATUS_DONE = ("complete", "error", "cancelacknowledged", "cancelrequested")
+KERNEL_ENUM = ("queued", "running", "complete", "error", "cancelrequested", "cancelacknowledged", "newscript")
 
 
 class KaggleError(AniDubError):
@@ -338,13 +345,140 @@ def _rest_status(owner: str, slug: str, key: KaggleKey) -> Dict[str, Any]:
     return {"status": status, "state": state, "raw": data}
 
 
-def download_output(owner: str, slug: str, dest: Path, key: KaggleKey) -> Path:
+def download_output(owner: str, slug: str, dest: Path, key: KaggleKey, studio: bool = False) -> Path:
     """Fetch kernel outputs into `dest` and return the directory."""
     ensure_dir(dest)
     if kaggle_binary():
-        _cli(["kernels", "output", "%s/%s" % (owner, slug), "-p", str(dest)], key, timeout=3600)
+        args = ["kernels", "output", "%s/%s" % (owner, slug), "-p", str(dest)]
+        if studio:
+            args.extend(["--page-size", "100", "--file-pattern", r"(?:^|/)final/"])
+        _cli(args, key, timeout=3600)
+        if studio:
+            # Kaggle CLI can save the raw run log alongside the files.
+            for path in dest.glob("*.log"):
+                path.unlink()
         return dest
     raise KaggleError("kaggle CLI is required to download kernel output")
+
+
+@dataclass(frozen=True)
+class KernelRun:
+    owner: str
+    slug: str
+    version: str = ""
+    session_id: Optional[int] = None
+
+    @classmethod
+    def from_receipt(cls, receipt: dict) -> "KernelRun":
+        output = str(receipt.get("kernel_push") or "")
+        version = re.search(r"Kernel version (\d+) successfully", output, re.I)
+        url = re.search(r"https://www\.kaggle\.com/[^\s]+", output)
+        args = parse_qs(urlsplit(url[0]).query) if url else {}
+        session = args.get("scriptSessionId", args.get("kernelSessionId", [""]))[0]
+        return cls(receipt["owner"], receipt["kernel"], version[1] if version else "",
+                   int(session) if session.isdecimal() else None)
+
+    @property
+    def handle(self) -> str:
+        return self.slug + ("/" + self.version if self.version else "")
+
+    @property
+    def url(self) -> str:
+        path = "https://www.kaggle.com/code/" + quote(self.owner, safe="") + "/" + quote(self.slug, safe="")
+        return path + ("/versions/" + self.version if self.version else "")
+
+    @property
+    def status_args(self) -> dict:
+        data = {"userName": self.owner, "kernelSlug": self.slug}
+        if self.version:
+            data["versionLabel"] = "v" + self.version
+        return data
+
+
+def _credentials(key: KaggleKey) -> dict:
+    if key.api_key.upper().startswith("KGAT_"):
+        return {"headers": {"Authorization": "Bearer " + key.api_key}}
+    return {"auth": (key.username, key.api_key)}
+
+
+def _kernel_rpc(method: str, data: dict, key: KaggleKey) -> dict:
+    url = "https://api.kaggle.com/v1/kernels.KernelsApiService/" + method
+    try:
+        response = requests.post(url, json=data, timeout=(4, 6), **_credentials(key))
+        response.raise_for_status()
+        body = response.json()
+    except (ValueError, requests.RequestException):
+        raise KaggleError("Kaggle " + method + " was unavailable") from None
+    if not isinstance(body, dict) or body.get("errorMessage") or str(body.get("code", "")).startswith(("4", "5")):
+        raise KaggleError("Kaggle " + method + " did not confirm the request")
+    return body
+
+
+def web_run_status(run: KernelRun, key: KaggleKey) -> dict:
+    try:
+        data = _kernel_rpc("GetKernelSessionStatus", run.status_args, key)
+    except KaggleError:
+        try:
+            result = _cli(["kernels", "status", run.owner + "/" + run.handle], key, timeout=8)
+        except (KaggleError, subprocess.TimeoutExpired):
+            return {"state": "unknown"}
+        display = re.sub("[^a-z]", "", str(result.stdout).lower())
+        status = next((name for name in KERNEL_ENUM if name in display), "unknown")
+        return {"state": status}
+    raw = str(data.get("status", "unknown")).lower()
+    status = KERNEL_ENUM[int(raw)] if raw in ("0", "1", "2", "3", "4", "5", "6") else re.sub("[^a-z]", "", raw)
+    return {"state": status.removeprefix("kernelworkerstatus"),
+            "session_id": data.get("kernelSessionId") or data.get("sessionId")}
+
+
+def cancel_run(run: KernelRun, key: KaggleKey, session_id: Optional[int] = None) -> None:
+    """Cancel a known session; preserve the notebook and other versions."""
+    identity = run.session_id or session_id
+    if not run.version or not str(identity or "").isdecimal():
+        raise KaggleError("Kaggle did not supply a cancellable session ID")
+    _kernel_rpc("CancelKernelSession", {"kernelSessionId": int(identity)}, key)
+
+
+def follow_logs(run: KernelRun, key: KaggleKey, stop: Event, emit: Callable[[str], None]) -> None:
+    """Read the provider's live log while status and cancellation are polled separately."""
+    if not run.version:
+        return
+    url = "https://api.kaggle.com/v1/kernels/logs/stream/%s/%s" % (
+        quote(run.owner, safe=""), quote(run.slug, safe=""))
+    credentials = _credentials(key)
+    headers = {**credentials.pop("headers", {}), "Accept": "text/event-stream, */*"}
+    consumed = 0
+    while not stop.is_set():
+        try:
+            with requests.get(url, params={"versionLabel": "v" + run.version}, stream=True,
+                              headers=headers, timeout=(5, 14), **credentials) as response:
+                response.raise_for_status()
+                if "text/event-stream" not in response.headers.get("Content-Type", ""):
+                    if stop.wait(4):
+                        return
+                    continue
+                index = 0
+                for line in response.iter_lines(chunk_size=256):
+                    if stop.is_set():
+                        return
+                    if not line.startswith(b"data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == b"END_OF_LOG":
+                        return
+                    index += 1
+                    if index <= consumed:
+                        continue
+                    consumed = index
+                    try:
+                        event = json.loads(data)
+                    except (ValueError, UnicodeError):
+                        continue
+                    if isinstance(event, dict) and event.get("data"):
+                        emit(event["data"])
+        except requests.RequestException:
+            pass
+        stop.wait(4)
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +513,8 @@ def key_owner(key: KaggleKey, timeout: int = 120) -> str:
 
 
 def submit_job(cfg: Config, job_dir: Path, media: Path, worker_dir: Path,
-               job_config: Dict[str, Any], pool: Optional[KeyPool] = None) -> Dict[str, Any]:
+               job_config: Dict[str, Any], pool: Optional[KeyPool] = None,
+               before_push: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
     """Push dataset + kernel for one job. Returns a receipt dict."""
     pool = pool or KeyPool(cfg.keys)
     owner = (cfg.get("KAGGLE_OWNER") or "").strip() or key_owner(pool.current())
@@ -395,7 +530,11 @@ def submit_job(cfg: Config, job_dir: Path, media: Path, worker_dir: Path,
     while True:
         key = pool.current()
         try:
+            if before_push:
+                before_push()
             receipt["dataset_push"] = push_dataset(dataset_dir, key, update=True)
+            if before_push:
+                before_push()
             receipt["kernel_push"] = push_kernel(kernel_dir, key)
             break
         except (KaggleError, subprocess.TimeoutExpired) as exc:

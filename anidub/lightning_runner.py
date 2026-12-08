@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import os
+import shlex
 import threading
 import time
 from pathlib import Path
@@ -244,6 +245,9 @@ class LightningSession:
         self._clock = clock
         self._heartbeat = heartbeat or (lambda _m: None)
         self._studio: Any = None
+        self._stop_lock = threading.Lock()
+        self._cancelled = threading.Event()
+        self._starting = threading.Event()
         self.watchdog: Optional[IdleWatchdog] = None
         self.stop_reason: str = ""
 
@@ -254,31 +258,56 @@ class LightningSession:
             self._studio = self._studio_factory(self.studio_name, self.user, self.teamspace)
         return self._studio
 
-    def _stop_studio(self, reason: str) -> None:
-        studio = self._studio
-        if studio is None:
-            return
-        if not self.stop_reason:
+    def _stop_studio(self, reason: str) -> bool:
+        with self._stop_lock:
+            studio = self._studio
+            if studio is None:
+                return not self._starting.is_set()
+            try:
+                studio.stop()
+            except Exception:  # noqa: BLE001
+                try:
+                    stopped = not self._starting.is_set() and str(studio.status).lower().split(".")[-1] == "stopped"
+                except Exception:
+                    stopped = False
+                if not stopped:
+                    warn("studio.stop() did not confirm shutdown during " + reason)
+                    return False
             self.stop_reason = reason
-        try:
-            studio.stop()
-        except Exception as exc:  # noqa: BLE001
-            warn("studio.stop() failed during %s: %s" % (reason, ascii_safe(exc)[:160]))
-        finally:
             self._studio = None
             self._heartbeat("studio stopped (%s)" % reason)
+            return True
+
+    def request_cancel(self) -> None:
+        self._cancelled.set()
+        self._stop_studio("cancelled")
+
+    def _check_cancelled(self) -> None:
+        if self._cancelled.is_set():
+            raise LightningError("cancelled")
 
     def start(self, kind: str = "cpu", ready_timeout: int = STUDIO_READY_TIMEOUT,
               sleeper: Callable[[float], None] = time.sleep) -> Any:
         """Start the Studio on ``kind`` (cpu|t4) and arm the idle watchdog."""
-        studio = self._open()
-        studio.start(self._machine_factory(kind))
+        self._starting.set()
+        try:
+            self._check_cancelled()
+            studio = self._open()
+            self._check_cancelled()
+            self.stop_reason = ""
+            studio.start(self._machine_factory(kind))
+        finally:
+            self._starting.clear()
         deadline = self._clock() + ready_timeout
         while self._clock() < deadline:
+            self._check_cancelled()
             status = str(getattr(studio, "status", "") or "").lower()
             if "running" in status:
                 break
             sleeper(5)
+        else:
+            raise LightningError("timed out waiting for the studio")
+        self._check_cancelled()
         self.watchdog = IdleWatchdog(lambda reason: self._stop_studio(reason),
                                      idle_seconds=self.idle_seconds, clock=self._clock)
         self.watchdog.start()
@@ -289,12 +318,13 @@ class LightningSession:
         if self.watchdog is not None:
             self.watchdog.touch()
 
-    def stop(self) -> None:
-        """Idempotent shutdown: watchdog off first, then the Studio."""
-        if self.watchdog is not None:
+    def stop(self) -> bool:
+        """Idempotently stop the Studio and report provider confirmation."""
+        stopped = self._stop_studio("cancelled" if self._cancelled.is_set() else "job finished")
+        if stopped and self.watchdog is not None:
             self.watchdog.stop()
             self.watchdog = None
-        self._stop_studio("job finished")
+        return stopped
 
     def __enter__(self) -> "LightningSession":
         return self
@@ -304,22 +334,47 @@ class LightningSession:
 
     # -- helpers used by the CLI / runner ----------------------------------- #
     def run(self, command: str, timeout: int = JOB_TIMEOUT_SECONDS) -> str:
+        return self.run_logged(command, timeout=timeout)
+
+    def run_logged(self, command: str, timeout: int, on_output: Optional[Callable[[str], None]] = None) -> str:
+        self._check_cancelled()
         self.touch()
         studio = self._open()
         try:
-            return str(studio.run(command, timeout=timeout))
+            studio_api = getattr(studio, "_studio_api", None)
+            stream = getattr(studio_api, "run_studio_commands_and_yield", None)
+            if stream is not None:
+                lines = ""
+                for output, exit_code in stream(studio.id, studio.teamspace.id, command,
+                                                timeout=timeout, check_interval=1):
+                    self._check_cancelled()
+                    if output:
+                        if on_output:
+                            on_output(output)
+                        self.touch()
+                        lines = (lines + output)[-16000:]
+                    if exit_code is not None and (not on_output or "ANIDUB_RUN_EXIT=" in lines):
+                        return lines
+                raise LightningError("studio command timed out")
+            output = str(studio.run(command, timeout=timeout))
+            if on_output:
+                on_output(output)
+            return output
         finally:
             self.touch()
 
     def upload_folder(self, local: Path, remote: str) -> None:
+        self._check_cancelled()
         self.touch()
         self._open().upload_folder(str(local), remote)
 
     def upload_file(self, local: Path, remote: str) -> None:
+        self._check_cancelled()
         self.touch()
         self._open().upload_file(str(local), remote)
 
     def download_file(self, remote: str, local: Path) -> None:
+        self._check_cancelled()
         self.touch()
         ensure_dir(Path(local).parent)
         self._open().download_file(remote, str(local))
@@ -345,12 +400,14 @@ def verify_command(checks: Optional[List[tuple]] = None) -> str:
 
 
 def run_command(job_id: str, engine: str) -> str:
-    return ("cd %s && ANIDUB_WORKDIR=%s/jobs/%s/run python run_pipeline.py %s/jobs/%s --tts %s; "
+    location = REMOTE_JOBS + "/" + job_id
+    return ("cd %s && ANIDUB_WORKDIR=%s python -u run_pipeline.py %s --tts %s; "
             "echo ANIDUB_RUN_EXIT=$?"
-            % (REMOTE_WORKERS, REMOTE_JOBS, job_id, REMOTE_JOBS, job_id, engine))
+            % tuple(map(shlex.quote, (REMOTE_WORKERS, location + "/run", location, engine))))
 
 
-def lightning_setup(session: LightningSession, workers: Optional[Path] = None) -> Dict[str, Any]:
+def lightning_setup(session: LightningSession, workers: Optional[Path] = None,
+                    keep_open: bool = False) -> Dict[str, Any]:
     """Prepare the free CPU studio: install, upload workers, verify imports."""
     worker_dir = Path(workers or WORKER_DIR)
     result: Dict[str, Any] = {"ok": False, "machine": "cpu", "steps": []}
@@ -364,22 +421,30 @@ def lightning_setup(session: LightningSession, workers: Optional[Path] = None) -
         result["steps"].append({"step": "verify_imports", "ok": "ANIDUB_VERIFY_OK" in out})
         result["ok"] = all(step["ok"] for step in result["steps"])
     finally:
-        session.stop()
-    result["studio_stopped"] = True
+        if not keep_open or not result["ok"]:
+            session.stop()
+    result["studio_stopped"] = not (keep_open and result["ok"])
     return result
 
 
 def run_remote_job(session: LightningSession, job_id: str, engine: str,
-                   timeout: int = JOB_TIMEOUT_SECONDS) -> Dict[str, Any]:
+                   timeout: int = JOB_TIMEOUT_SECONDS, *, keep_open: bool = False,
+                   on_output: Optional[Callable[[str], None]] = None,
+                   on_active: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
     """Wake the T4 and run the six-stage pipeline for ``job_id``."""
     result: Dict[str, Any] = {"ok": False, "job_id": job_id, "engine": engine}
     try:
         session.start("t4")
-        out = session.run(run_command(job_id, engine), timeout=timeout)
+        if on_active:
+            on_active()
+        command = run_command(job_id, engine)
+        out = (session.run_logged(command, timeout, on_output)
+               if on_output else session.run(command, timeout=timeout))
         result["output"] = ascii_safe(out)[-4000:]
         result["ok"] = "ANIDUB_RUN_EXIT=0" in out
     finally:
-        session.stop()
+        if not keep_open or not result["ok"]:
+            session.stop()
     return result
 
 

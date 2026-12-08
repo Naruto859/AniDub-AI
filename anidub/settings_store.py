@@ -1,7 +1,7 @@
 """Persisted, validated AniDub-AI settings shared by the web app and the chat assistant.
 
 The settings file lives next to the repo (``config/settings.json``) and is the single
-source of truth for the six options the dashboard exposes. Every write is validated
+source of truth for the options the dashboard exposes. Every write is validated
 against a strict schema: a chat assistant that can change settings must never be able
 to write a value the pipeline cannot use.
 """
@@ -9,8 +9,10 @@ to write a value the pipeline cannot use.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -24,6 +26,8 @@ SCHEMA: Dict[str, Tuple[str, Any, Any, Any]] = {
     "bgm_duck_db": ("float", -40.0, 0.0, -18.0),
     "speed_max": ("float", 1.0, 2.0, 1.25),
     "auto_stop_minutes": ("int", 1, 30, 2),
+    "source_lang": ("choice", ("auto", "ja", "zh", "en"), None, "auto"),
+    "max_segments": ("int", 0, 10000, 0),
 }
 
 
@@ -46,7 +50,7 @@ def _coerce(key: str, value: Any) -> Any:
         number = float(value)
     except (TypeError, ValueError):
         raise SettingsError("%s must be a number" % key) from None
-    if number < float(low) or number > float(high):
+    if not math.isfinite(number) or number < float(low) or number > float(high):
         raise SettingsError("%s must be between %s and %s" % (key, low, high))
     if kind == "int":
         return int(round(number))
@@ -72,6 +76,7 @@ class SettingsStore:
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
+        self._lock = threading.Lock()
 
     def load(self) -> Dict[str, Any]:
         data = default_settings()
@@ -90,6 +95,10 @@ class SettingsStore:
 
     def save(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         clean = validate(patch)
+        with self._lock:
+            return self._save(clean)
+
+    def _save(self, clean: Dict[str, Any]) -> Dict[str, Any]:
         merged = self.load()
         merged.update(clean)
         self.path.parent.mkdir(parents=True, exist_ok=True)

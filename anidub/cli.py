@@ -77,10 +77,19 @@ def _settings() -> Dict[str, Any]:
 
 
 def _job_config(cfg: config_mod.Config, args: argparse.Namespace, out_name: str) -> Dict[str, Any]:
-    settings = _settings()
+    result = pipeline_config(cfg, _settings(), args.lang, args.target, getattr(args, "tts", None),
+                             int(args.max_segments or cfg.get_int("MAX_SEGMENTS", 0)), out_name)
+    result["duck_db"] = cfg.get_float("DUCK_DB", -18.0)
+    return result
+
+
+def pipeline_config(cfg: config_mod.Config, settings: Dict[str, Any], source_lang: str,
+                    target_lang: str, engine: Optional[str], max_segments: int,
+                    out_name: str) -> Dict[str, Any]:
+    """Build worker settings for either the dashboard or the CLI."""
     return {
-        "source_lang": args.lang,
-        "target_lang": args.target,
+        "source_lang": source_lang,
+        "target_lang": target_lang,
         "tts_model": cfg.get("TTS_MODEL"),
         "llm_base_url": cfg.get("LLM_BASE_URL"),
         "llm_api_key": cfg.get("LLM_API_KEY") or "",
@@ -89,7 +98,7 @@ def _job_config(cfg: config_mod.Config, args: argparse.Namespace, out_name: str)
         "llm_timeout_seconds": cfg.get_int("LLM_TIMEOUT_SECONDS", 180),
         "llm_batch_segments": cfg.get_int("LLM_BATCH_SEGMENTS", 40),
         "exaggeration_default": cfg.get_float("TTS_EXAGGERATION_DEFAULT", 0.5),
-        "tts_engine": getattr(args, "tts", None) or settings.get("tts_engine") or "chatterbox",
+        "tts_engine": engine or settings.get("tts_engine") or "chatterbox",
         "exaggeration": settings.get("exaggeration", 0.5),
         "cfg_weight": settings.get("cfg_weight", 0.5),
         "bgm_duck_db": settings.get("bgm_duck_db", -18.0),
@@ -99,8 +108,7 @@ def _job_config(cfg: config_mod.Config, args: argparse.Namespace, out_name: str)
         "atempo_min": cfg.get_float("ATEMPO_MIN", 0.9),
         "atempo_max": cfg.get_float("ATEMPO_MAX", 1.25),
         "target_lufs": cfg.get_float("TARGET_LUFS", -16.0),
-        "duck_db": cfg.get_float("DUCK_DB", -18.0),
-        "max_segments": int(args.max_segments or cfg.get_int("MAX_SEGMENTS", 0)),
+        "max_segments": max_segments,
         "output_name": out_name,
         "hf_token": cfg.get("HF_TOKEN") or "",
         "pyannote_token": cfg.get("PYANNOTE_TOKEN") or "",

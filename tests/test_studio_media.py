@@ -1,0 +1,202 @@
+"""Studio API contracts and provider handoffs without a live GPU."""
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from anidub import jobs, kaggle_runner, lightning_runner
+from anidub.config import KaggleKey
+from anidub.settings_store import SettingsStore, default_settings
+from anidub.web import app as web
+from studio_exports import write_speakers, write_subtitles
+
+
+def studio_client(tmp_path, monkeypatch, render=None):
+    monkeypatch.setattr(jobs, "lightning_ready", lambda *a, **k: {"ok": False, "detail": "fixture"})
+    store = SettingsStore(tmp_path / "settings.json")
+    manager = jobs.JobManager(store, tmp_path / "jobs", runner=render,
+                              upload_root=tmp_path / "uploads")
+    return TestClient(web.create_app(store=store, manager=manager, env={})), manager
+
+
+def test_upload_metadata_and_intact_original_range(tmp_path, monkeypatch):
+    source_bytes = b"mock media bytes"
+    info = {"has_video": True, "has_audio": True, "duration_seconds": 83.5,
+            "video_codec": "h264", "audio_codec": "aac"}
+    monkeypatch.setattr(web, "local_video", lambda _path: info)
+    monkeypatch.setattr(jobs, "local_video", lambda _path: info)
+
+    def write_thumb(_source, target, _duration):
+        target.write_bytes(b"jpeg")
+        return True
+
+    monkeypatch.setattr(web, "thumbnail", write_thumb)
+    monkeypatch.setattr(web, "youtube_duration", lambda _key: 83.5)
+
+    def render(job, root):
+        _, final = manager._prepare(job, root)
+        render_file = final / "chatterbox.mp4"
+        render_file.write_bytes(b"dub output")
+        return {"outputs": [{"engine": "chatterbox", "video": job.file_url(render_file.name)}]}
+
+    client, manager = studio_client(tmp_path, monkeypatch, render)
+    headers = {"x-filename": "../test.mp4"}
+    first = client.post("/api/upload", content=source_bytes, headers=headers).json()
+    second = client.post("/api/upload", content=b"replacement", headers=headers).json()
+    assert first["ok"] and first["bytes"] == len(source_bytes)
+    assert first["duration_seconds"] == 83.5 and first["path"] != second["path"]
+    assert Path(first["path"]).is_relative_to(tmp_path / "uploads")
+    assert client.get(first["thumbnail_url"]).headers["content-type"] == "image/jpeg"
+    assert client.get("/api/media/preview", params={"youtube_id": "not a video"}).status_code == 400
+    assert client.get("/api/media/preview", params={"youtube_id": "dQw4w9WgXcQ"}).json() == {
+        "duration_seconds": 83.5}
+
+    sent = client.post("/api/jobs", json={"source": first["path"], "backend": "dry",
+                                         "settings": {"source_lang": "ja", "max_segments": 4}})
+    assert sent.status_code == 200
+    manager._thread.join(timeout=3)
+    latest = client.get("/api/jobs/latest").json()
+    assert latest["status"] == "done"
+    assert latest["duration_seconds"] == 83.5 and latest["settings"]["max_segments"] == 4
+    original = client.get(latest["original_video"], headers={"Range": "bytes=0-3"})
+    assert original.status_code == 206 and original.content == source_bytes[:4]
+    assert original.headers["content-disposition"].startswith("inline")
+    assert client.get(latest["outputs"][0]["video"]).content == b"dub output"
+
+
+def test_cancel_refuses_a_stale_job_id_and_keeps_legacy_contract(tmp_path, monkeypatch):
+    def render(job, _root):
+        job.cancel_requested.wait(4)
+        job.check_cancelled()
+        return {}
+
+    client, manager = studio_client(tmp_path, monkeypatch, render)
+    response = client.post("/api/jobs", json={"source": "test.mp4", "backend": "dry"})
+    assert response.status_code == 200
+    assert client.post("/api/jobs/cancel", params={"job_id": "stale"}).json() == {"ok": False}
+    assert client.get("/api/jobs/latest").json()["cancel_requested"] is False
+    assert client.post("/api/jobs/cancel").json() == {"ok": True}
+    manager._thread.join(timeout=3)
+    result = client.get("/api/jobs/latest").json()
+    assert (result["status"], result["cancelled"], result["error"]) == ("failed", True, "cancelled")
+
+
+def test_speaker_exports_and_compare_takes_keep_kaggle_output_shape(tmp_path):
+    manager = jobs.JobManager(SettingsStore(tmp_path / "settings.json"), tmp_path / "jobs")
+    job = jobs.Job("test", "clip.mp4", {**default_settings(), "tts_engine": "all"})
+    job.backend = "kaggle"
+    final = tmp_path / "final"
+    final.mkdir()
+    worker_final = tmp_path / "remote"
+    worker_final.mkdir()
+    sample = tmp_path / "reference.wav"
+    sample.write_bytes(b"reference")
+    asr = {"language": "ja", "refs": {"a": str(sample)}, "segments": [
+        {"id": 0, "speaker": "a", "start": 3, "end": 4, "text": "\u65e5\u672c\u8a9e"},
+        {"id": 1, "speaker": "b", "start": 1.2, "end": 1.7, "text": "\u65e5\u672c\u8a9e"},
+        {"id": 2, "speaker": "a", "start": 4, "end": 5, "text": "\u65e5\u672c\u8a9e"},
+    ]}
+    write_speakers(worker_final, asr)
+    write_subtitles(worker_final, asr, {"lines": [
+        {"id": 0, "english": "Keep going."}, {"id": 1, "english": "Wait \u2014 here."}]})
+    for name in ("chatterbox", "voxcpm2", "omnivoice"):
+        (worker_final / (name + "_final_hi.mp4")).write_bytes(name.encode("ascii"))
+    result = manager._collect(job, worker_final, final)
+    assert result["outputs"] == [{"engine": "all", "video": job.file_url("all.mp4")}]
+    assert [take["engine"] for take in job.takes] == ["chatterbox", "voxcpm2", "omnivoice"]
+    assert [speaker["segment_count"] for speaker in job.speakers] == [2, 1]
+    assert job.speakers[0]["sample_url"].endswith("speaker-001.wav")
+    assert "sample_url" not in job.speakers[1]
+    srt = (final / "english.srt").read_text(encoding="ascii")
+    assert srt.startswith("1\n00:00:01,200 --> 00:00:01,700\nWait here.\n")
+    assert (final / "all.mp4").read_bytes() == b"chatterbox"
+
+
+def test_lightning_keeps_t4_open_until_artifacts_are_downloaded(tmp_path, monkeypatch):
+    received = []
+    monkeypatch.setattr(jobs, "local_video", lambda _path: {
+        "has_audio": True, "has_video": True, "duration_seconds": 12,
+        "video_codec": "h264", "audio_codec": "aac"})
+    monkeypatch.setattr(lightning_runner, "load_keys", lambda *a: [{"api_key": "fixture"}])
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"local fixture")
+
+    class Studio:
+        status = "Stopped"
+
+        def __init__(self):
+            self.machine = None
+
+        def start(self, machine):
+            self.status = "Running"
+            self.machine = machine
+            received.append(("start", machine))
+
+        def stop(self):
+            received.append(("stop", self.machine))
+            self.status = "Stopped"
+
+        def run(self, _command, timeout):
+            assert self.status == "Running" and timeout > 0
+            return "ANIDUB_SETUP_OK ANIDUB_VERIFY_OK\n[anidub:stage4 00:00:00] start\nANIDUB_RUN_EXIT=0"
+
+        def upload_folder(self, _local, _remote):
+            assert self.machine == "cpu" and self.status == "Running"
+
+        def upload_file(self, local, remote):
+            assert self.machine == "cpu" and self.status == "Running"
+            if remote.endswith("job_config.json"):
+                config = json.loads(Path(local).read_text())
+                assert config["source_lang"] == "ja" and config["max_segments"] == 4
+                assert config["duck_db"] == -24 and config["studio_exports"] is True
+                received.append(("upload", "config"))
+
+        def download_file(self, remote, local):
+            assert self.machine == "t4" and self.status == "Running"
+            if remote.endswith("final_hi.mp4"):
+                Path(local).write_bytes(b"file from lightning")
+                received.append(("download", "video"))
+            else:
+                raise FileNotFoundError()
+
+    studio = Studio()
+
+    def session_factory(secret, **kwargs):
+        return lightning_runner.LightningSession(secret, studio_factory=lambda *a: studio,
+                                                 machine_factory=lambda kind: kind, **kwargs)
+
+    store = SettingsStore(tmp_path / "settings.json")
+    manager = jobs.JobManager(store, tmp_path / "jobs", session_factory=session_factory,
+                              env_path=tmp_path / ".env", upload_root=tmp_path)
+    job = manager.create(str(source), {"source_lang": "ja", "max_segments": 4, "bgm_duck_db": -24})
+    manager._thread.join(timeout=6)
+    assert job.status == "done", job.error
+    assert received == [("start", "cpu"), ("upload", "config"), ("stop", "cpu"),
+                        ("start", "t4"), ("download", "video"), ("stop", "t4")]
+    assert any("stage4" in row for row in job.logs)
+    assert not (manager.work_root / job.id / "worker_config.json").exists()
+
+
+def test_kaggle_cancel_targets_known_version_and_session(monkeypatch):
+    called = []
+
+    def rpc(method, payload, _key):
+        called.append((method, payload))
+        return {"status": "CANCEL_REQUESTED", "kernelSessionId": 123}
+
+    monkeypatch.setattr(kaggle_runner, "_kernel_rpc", rpc)
+    key = KaggleKey("dev", "fixture", "test")
+    run = kaggle_runner.KernelRun.from_receipt({
+        "owner": "owner", "kernel": "worker",
+        "kernel_push": "Kernel version 7 successfully pushed."})
+    status = kaggle_runner.web_run_status(run, key)
+    assert status == {"state": "cancelrequested", "session_id": 123}
+    kaggle_runner.cancel_run(run, key, status["session_id"])
+    assert called == [("GetKernelSessionStatus", {"userName": "owner", "kernelSlug": "worker",
+                                                  "versionLabel": "v7"}),
+                      ("CancelKernelSession", {"kernelSessionId": 123})]
+    with pytest.raises(kaggle_runner.KaggleError):
+        kaggle_runner.cancel_run(kaggle_runner.KernelRun("owner", "worker"), key, 123)
+    assert len(called) == 2

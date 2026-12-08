@@ -11,7 +11,7 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 USER_AGENT = "AniDub-AI/0.1 (+https://github.com/)"
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -141,7 +141,7 @@ def ffprobe_meta(path: Path) -> Dict[str, Any]:
 
 
 def download_url(url: str, dest: Path, max_bytes: int = 8 * 1024 ** 3,
-                 timeout: int = 60) -> Path:
+                 timeout: int = 60, check_cancelled: Optional[Callable[[], None]] = None) -> Path:
     """Stream an http(s) URL to disk with a size cap. No third-party deps needed."""
     if not is_url(url):
         raise NetworkError("not an http(s) URL: %s" % ascii_safe(url)[:120])
@@ -154,6 +154,8 @@ def download_url(url: str, dest: Path, max_bytes: int = 8 * 1024 ** 3,
         with urllib.request.urlopen(request, timeout=timeout) as response, \
                 Path(dest).open("wb") as handle:
             while True:
+                if check_cancelled:
+                    check_cancelled()
                 block = response.read(1 << 20)
                 if not block:
                     break
@@ -161,8 +163,11 @@ def download_url(url: str, dest: Path, max_bytes: int = 8 * 1024 ** 3,
                 if written > max_bytes:
                     raise NetworkError("download exceeded cap of %s" % human_bytes(max_bytes))
                 handle.write(block)
-    except Exception as exc:  # noqa: BLE001 - surfaced as a typed error
-        raise NetworkError("download failed: %s" % ascii_safe(exc)[:160]) from exc
+    except (OSError, ValueError, NetworkError) as exc:
+        if check_cancelled:
+            check_cancelled()
+        message = re.sub(r'[^\x00-\x7F]+', ' ', str(exc))
+        raise NetworkError("download failed: %s" % ascii_safe(message)[:160]) from exc
     log("downloaded %s (%s)" % (Path(dest).name, human_bytes(written)))
     return Path(dest)
 

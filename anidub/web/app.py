@@ -8,20 +8,25 @@ through :class:`anidub.jobs.JobManager`.
 
 from __future__ import annotations
 
+import math
 import os
+import re
 import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from ..chat_assistant import ChatAssistant, ChatError
 from ..jobs import JobManager
 from .. import jobs as jobmod
+from ..media import YOUTUBE_ID, file_type, local_video, thumbnail, youtube_duration
 from ..settings_store import ENGINES, SettingsError, SettingsStore
 from ..utils import ascii_safe
 
@@ -31,6 +36,17 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 DATA_DIR = Path(os.environ.get("ANIDUB_DATA", str(REPO_ROOT / "work")))
 SETTINGS_PATH = Path(os.environ.get("ANIDUB_SETTINGS", str(REPO_ROOT / "config" / "settings.json")))
 UPLOAD_DIR = DATA_DIR / "uploads"
+MAX_UPLOAD_BYTES = 8 * 1024 ** 3
+
+
+def t4_credit_rate(env: Dict[str, str]) -> float:
+    # A public T4 planning rate. Operators can supply their account rate.
+    try:
+        rate = float(os.environ.get("ANIDUB_T4_CREDITS_PER_HOUR")
+                     or env.get("ANIDUB_T4_CREDITS_PER_HOUR") or "0.55")
+    except ValueError:
+        return 0.55
+    return rate if math.isfinite(rate) and rate >= 0 else 0.55
 
 
 def read_env(path: Path) -> Dict[str, str]:
@@ -50,10 +66,15 @@ def create_app(store: Optional[SettingsStore] = None,
                assistant: Optional[ChatAssistant] = None,
                env: Optional[Dict[str, str]] = None) -> FastAPI:
     env_map = env if env is not None else read_env(REPO_ROOT / ".env")
+    backend = (os.environ.get("ANIDUB_BACKEND") if env is None else None) or env_map.get("ANIDUB_BACKEND") or "auto"
     store = store or SettingsStore(SETTINGS_PATH)
     manager = manager or JobManager(store, DATA_DIR / "jobs")
     manager.work_root.mkdir(parents=True, exist_ok=True)
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    upload_dir = (manager.upload_root if manager.upload_root is not None else UPLOAD_DIR).resolve()
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    manager.upload_root = upload_dir
+    preview_slots = threading.BoundedSemaphore(3)
+    chat_lock = threading.Lock()
 
     def status_payload() -> Dict[str, Any]:
         job = manager.latest()
@@ -101,7 +122,8 @@ def create_app(store: Optional[SettingsStore] = None,
                 "job": status_payload(),
                 "lightning": dict(lightning_state),
                 "engines": list(ENGINES),
-                "backend": env_map.get("ANIDUB_BACKEND") or "auto"}
+                "backend": backend,
+                "t4_credits_per_hour": t4_credit_rate(env_map)}
 
     @app.post("/api/settings")
     async def update_settings(request: Request) -> Dict[str, Any]:
@@ -122,9 +144,9 @@ def create_app(store: Optional[SettingsStore] = None,
         if not source:
             raise HTTPException(400, "source is required (local path or video URL)")
         settings = (payload or {}).get("settings") or None
-        backend = str((payload or {}).get("backend") or env_map.get("ANIDUB_BACKEND") or "auto")
+        requested_backend = str((payload or {}).get("backend") or backend)
         try:
-            job = manager.create(source, settings=settings, backend=backend)
+            job = await run_in_threadpool(manager.create, source, settings=settings, backend=requested_backend)
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from None
         except SettingsError as exc:
@@ -150,8 +172,8 @@ def create_app(store: Optional[SettingsStore] = None,
         return "\n".join(job.as_dict()["logs"])
 
     @app.post("/api/jobs/cancel")
-    def cancel_job() -> Dict[str, Any]:
-        return {"ok": manager.cancel()}
+    def cancel_job(job_id: Optional[str] = None) -> Dict[str, Any]:
+        return {"ok": manager.cancel(job_id)}
 
     @app.get("/api/jobs/{job_id}/file/{name}")
     def job_file(job_id: str, name: str):
@@ -159,11 +181,33 @@ def create_app(store: Optional[SettingsStore] = None,
         if job is None:
             raise HTTPException(404, "unknown job")
         safe = Path(name).name
-        candidate = manager.work_root / job_id / "final" / safe
-        if not candidate.is_file():
+        directory = (manager.work_root / job_id / "final").resolve()
+        candidate = (directory / safe).resolve()
+        if candidate.parent != directory or not candidate.is_file():
             raise HTTPException(404, "file not ready")
-        media = "video/mp4" if safe.endswith(".mp4") else "audio/wav"
-        return FileResponse(str(candidate), media_type=media, filename=safe)
+        return FileResponse(str(candidate), media_type=file_type(safe), filename=safe,
+                            content_disposition_type="inline" if safe.startswith("original.") else "attachment",
+                            headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/media/preview")
+    def media_preview(youtube_id: str) -> Dict[str, Any]:
+        if not YOUTUBE_ID.fullmatch(youtube_id):
+            raise HTTPException(400, "Use one valid YouTube video ID.")
+        if not preview_slots.acquire(blocking=False):
+            raise HTTPException(503, "Video previews are busy. Try again shortly.")
+        try:
+            return {"duration_seconds": youtube_duration(youtube_id)}
+        finally:
+            preview_slots.release()
+
+    @app.get("/api/media/thumbnail/{upload_id}")
+    def media_thumbnail(upload_id: str):
+        if not re.fullmatch(r"[a-f0-9]{32}", upload_id):
+            raise HTTPException(404, "no thumbnail")
+        path = upload_dir / upload_id / "preview.jpg"
+        if not path.is_file():
+            raise HTTPException(404, "no thumbnail")
+        return FileResponse(path, media_type="image/jpeg")
 
     @app.post("/api/chat")
     async def chat(request: Request) -> Dict[str, Any]:
@@ -171,18 +215,44 @@ def create_app(store: Optional[SettingsStore] = None,
         message = str((payload or {}).get("message") or "").strip()
         if not message:
             raise HTTPException(400, "message is required")
+        def reply():
+            with chat_lock:
+                return assistant.ask(message)
+
         try:
-            return assistant.ask(message)
+            return await run_in_threadpool(reply)
         except ChatError as exc:
             raise HTTPException(502, str(exc)) from None
 
     @app.post("/api/upload")
     async def upload(request: Request) -> Dict[str, Any]:
-        body = await request.body()
-        name = ascii_safe(request.headers.get("x-filename") or "video.mp4")[:80]
-        target = UPLOAD_DIR / name
-        target.write_bytes(body)
-        return {"ok": True, "path": str(target), "bytes": len(body)}
+        raw = re.sub(r'[^\x00-\x7F]+', ' ', str(request.headers.get("x-filename") or "video.mp4"))
+        name = ascii_safe(raw.replace("\\", "/").rsplit("/", 1)[-1]).strip()
+        if name in ("", ".", ".."):
+            name = "video.mp4"
+        stem, suffix = os.path.splitext(name)
+        name = stem[:72] + suffix[:8]
+        upload_id = uuid4().hex
+        folder = upload_dir / upload_id
+        target = folder / "source" / name
+        target.parent.mkdir(parents=True)
+        count = 0
+        try:
+            with target.open("xb") as handle:
+                async for chunk in request.stream():
+                    count += len(chunk)
+                    if count > MAX_UPLOAD_BYTES:
+                        raise HTTPException(413, "Video exceeds the 8 GB upload limit.")
+                    if chunk:
+                        await run_in_threadpool(handle.write, chunk)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        info = await run_in_threadpool(local_video, target)
+        if info.get("has_video") and await run_in_threadpool(
+                thumbnail, target, folder / "preview.jpg", info.get("duration_seconds")):
+            info["thumbnail_url"] = "/api/media/thumbnail/" + upload_id
+        return {"ok": True, "path": str(target), "bytes": count, **info}
 
     @app.get("/")
     def index():

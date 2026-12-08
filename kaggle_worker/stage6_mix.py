@@ -104,7 +104,7 @@ def _save_wav(audio: Any, sample_rate: int, out_wav: Path) -> Path:
 def _synth_chatterbox(model, text: str, language: str, ref: Optional[str],
                       config: Dict[str, Any], out_wav: Path) -> Path:
     kwargs: Dict[str, Any] = {"language_id": language,
-                              "exaggeration": float(config.get("exaggeration") or 0.5)}
+                              "exaggeration": float(config.get("exaggeration", 0.5))}
     if ref and Path(ref).is_file():
         kwargs["audio_prompt_path"] = str(ref)
     try:
@@ -118,12 +118,12 @@ def _synth_chatterbox(model, text: str, language: str, ref: Optional[str],
 def _synth_voxcpm2(model, text: str, language: str, ref: Optional[str],
                    config: Dict[str, Any], out_wav: Path) -> Path:
     kwargs: Dict[str, Any] = {
-        "cfg_value": float(config.get("cfg_weight") or 0.5),
+        "cfg_value": float(config.get("cfg_weight", 0.5)),
         "inference_timesteps": int(config.get("voxcpm_timesteps") or 10),
         "normalize": True,
         "prompt_wav_path": str(ref) if ref and Path(ref).is_file() else None,
         "prompt_text": config.get("prompt_text") or None,
-        "mood": mood_for(config.get("exaggeration") or 0.5),
+        "mood": mood_for(config.get("exaggeration", 0.5)),
     }
     kwargs = {k: v for k, v in kwargs.items() if v is not None}
     audio = None
@@ -213,7 +213,7 @@ def _mix_one(workdir: Path, media: Path, entries: List[Dict[str, Any]], refs: Di
     final_dir = Path(dirs["final"])
 
     target_lufs = float(config.get("target_lufs") or -16.0)
-    duck_db = float(config.get("duck_db") or -18.0)
+    duck_db = float(config.get("duck_db", -18.0))
     atempo_lo = float(config.get("atempo_min") or 0.9)
     atempo_hi = float(config.get("speed_max") or config.get("atempo_max") or 1.25)
     language = config.get("target_lang") or "hi"

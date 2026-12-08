@@ -37,7 +37,7 @@ SYSTEM_PROMPT = (
 
 
 def build_request(segments: Sequence[Dict[str, Any]], model: str,
-                  api_mode: str = "chat_completions") -> Dict[str, Any]:
+                  api_mode: str = "chat_completions", english_subtitles: bool = False) -> Dict[str, Any]:
     """Build the request payload for one batch (OpenAI chat or Anthropic messages shape)."""
     compact = [{"id": int(s["id"]), "speaker": s.get("speaker", ""),
                 "start": s.get("start", 0.0), "end": s.get("end", 0.0),
@@ -45,19 +45,22 @@ def build_request(segments: Sequence[Dict[str, Any]], model: str,
                 "text": s.get("text", "")} for s in segments]
     user = ("Translate these anime dialogue segments into Hindi. Return JSON only.\n"
             + json.dumps(compact, ensure_ascii=True))
+    prompt = SYSTEM_PROMPT
+    if english_subtitles:
+        prompt += ' Include an "english" field with plain ASCII English dialogue for subtitles.'
     if api_mode == "anthropic_messages":
         return {
             "model": model,
             "max_tokens": 8000,
             "temperature": 0.4,
-            "system": SYSTEM_PROMPT,
+            "system": prompt,
             "messages": [{"role": "user", "content": user}],
         }
     return {
         "model": model,
         "temperature": 0.4,
         "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+        "messages": [{"role": "system", "content": prompt},
                      {"role": "user", "content": user}],
     }
 
@@ -172,7 +175,7 @@ def translate(workdir: Path, asr: Dict[str, Any], config: Dict[str, Any],
     default_exag = float(config.get("exaggeration_default") or 0.5)
     results: List[Dict[str, Any]] = []
     for batch_index, batch in enumerate(chunked(segments, int(config.get("llm_batch_segments") or 40))):
-        payload = build_request(batch, model, api_mode)
+        payload = build_request(batch, model, api_mode, bool(config.get("studio_exports")))
         body = _post(url, headers, payload, timeout)
         content = extract_content(body, api_mode)
 
@@ -197,6 +200,8 @@ def translate(workdir: Path, asr: Dict[str, Any], config: Dict[str, Any],
                 "exaggeration": clamp_exaggeration(item["exaggeration"], default_exag),
                 "overlap": bool(seg.get("overlap")),
             })
+            if config.get("studio_exports") and isinstance(item.get("english"), str):
+                results[-1]["english"] = re.sub(r'[^\x00-\x7F]+', ' ', str(item["english"])).strip()
         log("batch %d translated (%d lines)" % (batch_index + 1, len(batch)), "stage5")
 
     payload = {"lines": results, "line_count": len(results),

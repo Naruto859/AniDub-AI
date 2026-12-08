@@ -24,15 +24,16 @@ from .utils import ascii_safe
 
 SYSTEM_PROMPT = (
     "You are the AniDub-AI settings assistant inside a Hindi dubbing studio app. "
-    "You can inspect and change six settings: tts_engine (" + ", ".join(ENGINES) + "), "
+    "You can inspect and change these settings: tts_engine (" + ", ".join(ENGINES) + "), "
     "exaggeration (0-1.5, emotion strength), cfg_weight (0-1, voice cloning guidance), "
-    "bgm_duck_db (-40-0, how far background music ducks under the dub), "
-    "speed_max (1-2, maximum time-fit speed up), auto_stop_minutes (1-30, GPU idle stop). "
+    "bgm_duck_db (-40-0, how far original speech is lowered under the dub; "
+    "a more negative value makes the preserved music easier to hear), "
+    "speed_max (1-2, maximum time-fit speed up), auto_stop_minutes (1-30, GPU idle stop), "
+    "source_lang (auto, ja, zh, en), and max_segments (0 for all segments or a test limit). "
     "When the operator asks for a change you MUST call update_settings with only the keys "
     "that must change; never answer a change request with words alone. Then answer in one "
     "short sentence describing what you changed. "
-    "Never invent settings, never claim a rerun you did not trigger, and answer in the "
-    "same language the operator used (Hindi or English)."
+    "Never invent settings, never claim a rerun you did not trigger, and answer in plain ASCII English."
 )
 
 TOOLS: List[Dict[str, Any]] = [
@@ -50,6 +51,8 @@ TOOLS: List[Dict[str, Any]] = [
             "bgm_duck_db": {"type": "number"},
             "speed_max": {"type": "number"},
             "auto_stop_minutes": {"type": "integer"},
+            "source_lang": {"type": "string", "enum": ["auto", "ja", "zh", "en"]},
+            "max_segments": {"type": "integer"},
         }}}},
     {"type": "function", "function": {
         "name": "get_job_status",
@@ -64,14 +67,16 @@ TOOLS: List[Dict[str, Any]] = [
 # Operator phrasing -> settings delta. Deliberately small and auditable: this is the
 # offline path used when the LLM endpoint is unreachable.
 FALLBACK_RULES = [
-    (r"(robotic|flat|monotone|रोबोट|मशीनी)", {"exaggeration": 0.85}),
-    (r"(more emotion|emotion badh|expressive|भाव|इमोशन)", {"exaggeration": 0.8}),
-    (r"(too much emotion|overact|zyada emotion|ज्यादा भाव)", {"exaggeration": 0.35}),
-    (r"(accent|उच्चारण|लहजा)", {"cfg_weight": 0.75}),
-    (r"(music loud|bgm loud|संगीत तेज)", {"bgm_duck_db": -22.0}),
-    (r"(music quiet|bgm low|संगीत धीमा)", {"bgm_duck_db": -12.0}),
-    (r"(fast|speed badh|तेज)", {"speed_max": 1.4}),
-    (r"(slow|speed kam|धीमा)", {"speed_max": 1.1}),
+    (r"\bboost bgm\b", {"bgm_duck_db": -24.0}),
+    (r"\bswitch the voice engine to voxcpm2\b", {"tts_engine": "voxcpm2"}),
+    (r"(robotic|flat|monotone|\u0930\u094b\u092c\u094b\u091f|\u092e\u0936\u0940\u0928\u0940)", {"exaggeration": 0.85}),
+    (r"(more emotion|emotion badh|expressive|\u092d\u093e\u0935|\u0907\u092e\u094b\u0936\u0928)", {"exaggeration": 0.8}),
+    (r"(too much emotion|overact|zyada emotion|\u091c\u094d\u092f\u093e\u0926\u093e \u092d\u093e\u0935)", {"exaggeration": 0.35}),
+    (r"(accent|\u0909\u091a\u094d\u091a\u093e\u0930\u0923|\u0932\u0939\u091c\u093e)", {"cfg_weight": 0.75}),
+    (r"(music loud|bgm loud|\u0938\u0902\u0917\u0940\u0924 \u0924\u0947\u091c)", {"bgm_duck_db": -22.0}),
+    (r"(music quiet|bgm low|\u0938\u0902\u0917\u0940\u0924 \u0927\u0940\u092e\u093e)", {"bgm_duck_db": -12.0}),
+    (r"(fast|speed badh|\u0924\u0947\u091c)", {"speed_max": 1.4}),
+    (r"(slow|speed kam|\u0927\u0940\u092e\u093e)", {"speed_max": 1.1}),
 ]
 
 
@@ -145,13 +150,11 @@ class ChatAssistant:
         """Deterministic rule path, used only when the model cannot be reached."""
         changed = self._rule_patch(text)
         if not changed:
-            return {"reply": "Main abhi settings assistant se connect nahi ho paya. "
-                             "Aap seedha settings drawer se value badal sakte hain.",
+            return {"reply": "The settings assistant is offline. Use Advanced settings to make changes.",
                     "changed": {}, "source": "fallback"}
         merged = self.store.save(changed)
         pretty = ", ".join("%s=%s" % (k, v) for k, v in changed.items())
-        return {"reply": "Theek hai, maine ye badla: %s. Naya dub chalane ke liye "
-                         "Start Dubbing dabaiye." % pretty,
+        return {"reply": "Updated: %s. Select Start Dubbing to use these settings." % pretty,
                 "changed": changed, "values": merged, "source": "fallback"}
 
     def ask(self, message: str) -> Dict[str, Any]:
@@ -200,7 +203,7 @@ class ChatAssistant:
                 break
         message_obj = (data["choices"][0].get("message") or {}) if data.get("choices") else {}
 
-        reply = (message_obj.get("content") or "").strip()
+        reply = re.sub(r'[^\x00-\x7F]+', ' ', str(message_obj.get("content") or "")).strip()
         # A model that ignored the tool contract must not leave the setting untouched:
         # apply the audited rule table for the phrases the operator actually uses.
         if not changed:

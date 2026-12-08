@@ -1,913 +1,311 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#06110C" />
-<title>AniDub-AI Studio</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<style>
-:root{
-  --font-display:"Space Grotesk",system-ui,sans-serif;
-  --font-ui:"Inter",system-ui,-apple-system,sans-serif;
-  --font-mono:"JetBrains Mono",ui-monospace,monospace;
-  --crimson:#A31C1B; --crimson-hover:#C42524; --crimson-press:#8B1716;
-  --radius:18px; --radius-sm:12px; --radius-pill:999px;
-  --tap:44px;
-  --ease:cubic-bezier(.22,.8,.28,1);
-}
-html[data-theme="dark"]{
-  --canvas:#06110C; --card:#171717; --card-2:#1D1D1D; --border:#24332B;
-  --text:#F5F3EE; --muted:#AAB4AE; --accent:#6EE7B7; --accent-soft:#7EA88F;
-  --accent-tint:rgba(110,231,183,.12); --shadow:0 18px 40px rgba(0,0,0,.55);
-  --glow:0 0 0 1px rgba(163,28,27,.35),0 10px 30px rgba(163,28,27,.28);
-  --skeleton:linear-gradient(100deg,#1b1b1b 20%,#242424 40%,#1b1b1b 60%);
-  --log-bg:#0B0B0B;
-}
-html[data-theme="light"]{
-  --canvas:#F7F6F2; --card:#FFFFFF; --card-2:#FBFBF9; --border:#E2E6E1;
-  --text:#0E261B; --muted:#48584F; --accent:#15803D; --accent-soft:#15803D;
-  --accent-tint:#DCFCE7; --shadow:0 14px 30px rgba(14,38,27,.08);
-  --glow:0 0 0 1px rgba(163,28,27,.28),0 10px 26px rgba(163,28,27,.18);
-  --skeleton:linear-gradient(100deg,#efeeea 20%,#f7f6f2 40%,#efeeea 60%);
-  --log-bg:#F2F3EF;
-}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0}
-body{
-  background:var(--canvas);color:var(--text);font-family:var(--font-ui);
-  font-size:15px;line-height:1.5;min-height:100vh;overflow-x:hidden;
-  transition:background .35s var(--ease),color .35s var(--ease);
-  padding-bottom:calc(72px + env(safe-area-inset-bottom));
-}
-h1,h2,h3,h4{font-family:var(--font-display);letter-spacing:-.02em;margin:0}
-button{font-family:inherit;font-size:inherit;color:inherit;border:0;background:none;cursor:pointer}
-a{color:var(--accent)}
-.shell{display:block;max-width:1180px;margin:0 auto;padding:0 16px;align-items:start}
-
-/* ---------- header ---------- */
-header.top{
-  position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;
-  padding:14px 16px;background:color-mix(in srgb,var(--canvas) 88%,transparent);
-  backdrop-filter:blur(14px);border-bottom:1px solid var(--border);
-}
-.brand{display:flex;align-items:center;gap:10px;min-width:0}
-.mark{width:34px;height:34px;border-radius:11px;background:var(--crimson);
-  display:grid;place-items:center;box-shadow:var(--glow);flex:0 0 auto}
-.mark svg{width:19px;height:19px;stroke:#fff}
-.brand b{font-family:var(--font-display);font-size:16px;letter-spacing:-.02em;white-space:nowrap}
-.brand small{display:block;font-size:11px;color:var(--muted);letter-spacing:.06em;
-  text-transform:uppercase;font-weight:500}
-.top-right{margin-left:auto;display:flex;align-items:center;gap:8px}
-.gpu-pill{
-  display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;
-  border-radius:var(--radius-pill);border:1px solid var(--border);background:var(--card);
-  font-family:var(--font-mono);font-size:11.5px;color:var(--muted);white-space:nowrap;
-}
-.gpu-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--muted);transition:.3s}
-.gpu-pill[data-state="running"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--border))}
-.gpu-pill[data-state="running"] .dot{background:var(--accent);animation:pulse 1.4s infinite}
-.gpu-pill[data-state="starting"] .dot{background:#E0A85C;animation:pulse 1s infinite}
-.gpu-pill[data-state="idle"] .dot{background:var(--muted)}
-.icon-btn{width:38px;height:38px;border-radius:12px;border:1px solid var(--border);
-  background:var(--card);display:grid;place-items:center;transition:.25s var(--ease)}
-.icon-btn:hover{border-color:var(--accent-soft);transform:translateY(-1px)}
-.icon-btn svg{width:17px;height:17px;stroke:var(--text)}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
-
-/* ---------- layout ---------- */
-.grid{display:grid;gap:16px;grid-template-columns:1fr;padding:18px 0 8px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
-  box-shadow:var(--shadow);padding:16px;position:relative;overflow:hidden}
-.card h3{font-size:14px;display:flex;align-items:center;gap:8px;margin-bottom:12px}
-.card h3 svg{width:16px;height:16px;stroke:var(--accent)}
-.muted{color:var(--muted);font-size:12.5px}
-.hint{font-size:12.5px;font-weight:500;color:var(--text);opacity:.72;text-align:center;margin-top:10px}
-.chip{font-family:var(--font-mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;
-  padding:3px 8px;border-radius:999px;border:1px solid var(--border);color:var(--accent);
-  background:var(--accent-tint);margin-left:auto}
-
-/* ---------- dropzone ---------- */
-.drop{
-  position:relative;border:1.5px dashed var(--border);border-radius:var(--radius);
-  padding:26px 18px;text-align:center;transition:.28s var(--ease);cursor:pointer;
-  background:var(--card-2);overflow:hidden;
-}
-.drop:hover,.drop.drag{border-color:var(--crimson);background:color-mix(in srgb,var(--crimson) 6%,var(--card))}
-.drop .beam{position:absolute;inset:-1.5px;border-radius:var(--radius);pointer-events:none;
-  opacity:0;transition:.3s}
-.drop.active .beam{opacity:1}
-.drop .beam::before{
-  content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;
-  background:conic-gradient(from var(--a,0deg),transparent 0 55%,var(--crimson) 70%,var(--accent) 85%,transparent 100%);
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-  -webkit-mask-composite:xor;mask-composite:exclude;animation:spin 3.6s linear infinite;
-}
-@keyframes spin{to{--a:360deg}}
-@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
-.drop-ico{width:46px;height:46px;border-radius:14px;margin:0 auto 10px;display:grid;
-  place-items:center;background:var(--accent-tint);border:1px solid var(--border)}
-.drop-ico svg{width:22px;height:22px;stroke:var(--accent)}
-.drop b{display:block;font-family:var(--font-display);font-size:15px;margin-bottom:3px}
-.url-row{display:flex;gap:8px;margin-top:12px}
-input[type=text],input[type=url]{
-  flex:1;min-width:0;height:var(--tap);border-radius:var(--radius-sm);border:1px solid var(--border);
-  background:var(--card);color:var(--text);padding:0 13px;font-family:var(--font-ui);font-size:14px;
-  transition:.2s;
-}
-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-tint)}
-.btn{height:var(--tap);padding:0 18px;border-radius:var(--radius-sm);border:1px solid var(--border);
-  background:var(--card-2);font-weight:600;font-size:14px;display:inline-flex;align-items:center;
-  justify-content:center;gap:8px;transition:.2s var(--ease)}
-.btn:hover{border-color:var(--accent-soft);transform:translateY(-1px)}
-.btn:active{transform:scale(.97)}
-.btn svg{width:16px;height:16px;stroke:currentColor}
-
-/* ---------- engine cards ---------- */
-.engines{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
-.engine{
-  position:relative;border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;
-  background:var(--card-2);cursor:pointer;transition:.24s var(--ease);overflow:hidden;
-  text-align:left;min-height:76px;
-}
-.engine::after{
-  content:"";position:absolute;inset:0;opacity:0;transition:opacity .3s;pointer-events:none;
-  background:radial-gradient(180px circle at var(--mx,50%) var(--my,50%),var(--accent-tint),transparent 70%);
-}
-.engine:hover::after{opacity:1}
-.engine[aria-pressed="true"]{border-color:var(--crimson);box-shadow:var(--glow)}
-.engine b{display:block;font-family:var(--font-display);font-size:13px;margin-bottom:2px;
-  line-height:1.25;padding-right:2px}
-.engine .desc{font-size:11.5px;color:var(--muted);line-height:1.4;display:block;padding-bottom:12px}
-.engine .tag{position:absolute;bottom:8px;right:8px;font-family:var(--font-mono);font-size:9px;
-  padding:2px 6px;border-radius:6px;background:var(--accent-tint);color:var(--accent);
-  border:1px solid var(--border);text-transform:uppercase;letter-spacing:.06em}
-
-/* ---------- CTA ---------- */
-.cta{
-  position:relative;width:100%;height:54px;border-radius:var(--radius-sm);background:var(--crimson);
-  color:#fff;font-family:var(--font-display);font-weight:600;font-size:15.5px;letter-spacing:.01em;
-  display:flex;align-items:center;justify-content:center;gap:9px;overflow:hidden;
-  box-shadow:var(--glow);transition:.22s var(--ease);margin-top:4px;
-}
-.cta:hover{background:var(--crimson-hover);transform:translateY(-1px)}
-.cta:active{transform:scale(.985)}
-.cta[disabled]{opacity:.55;pointer-events:none}
-.cta svg{width:18px;height:18px;stroke:#fff}
-.cta .shine{position:absolute;top:0;left:-40%;width:35%;height:100%;transform:skewX(-18deg);
-  background:linear-gradient(90deg,transparent,rgba(255,255,255,.28),transparent);
-  animation:shimmer 3.4s infinite}
-@keyframes shimmer{0%{left:-40%}55%{left:120%}100%{left:120%}}
-
-/* ---------- stepper ---------- */
-.steps{display:flex;flex-direction:column;gap:2px;margin-top:4px}
-.step{display:flex;align-items:center;gap:11px;padding:9px 2px;position:relative}
-.step .bulb{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--border);
-  display:grid;place-items:center;font-family:var(--font-mono);font-size:10.5px;
-  color:var(--muted);flex:0 0 auto;background:var(--card);transition:.3s}
-.step .bulb svg{width:12px;height:12px;stroke:currentColor}
-.step[data-state="done"] .bulb{background:var(--accent);border-color:var(--accent);color:#04170F}
-.step[data-state="active"] .bulb{border-color:var(--crimson);color:var(--crimson);
-  box-shadow:0 0 0 4px color-mix(in srgb,var(--crimson) 16%,transparent);animation:pulse 1.6s infinite}
-.step[data-state="failed"] .bulb{border-color:var(--crimson);background:var(--crimson);color:#fff}
-.step .lbl{font-size:13px;color:var(--muted)}
-.step[data-state="active"] .lbl,.step[data-state="done"] .lbl{color:var(--text);font-weight:500}
-.step:not(:last-child)::after{content:"";position:absolute;left:13px;top:33px;bottom:-2px;
-  width:1.5px;background:var(--border)}
-.step[data-state="done"]:not(:last-child)::after{background:var(--accent)}
-
-/* ---------- logs ---------- */
-details.logs{border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--log-bg);
-  overflow:hidden;margin-top:10px}
-details.logs summary{cursor:pointer;list-style:none;padding:11px 13px;display:flex;align-items:center;
-  gap:8px;font-size:12.5px;color:var(--muted);font-family:var(--font-mono)}
-details.logs summary::-webkit-details-marker{display:none}
-details.logs summary svg{width:13px;height:13px;stroke:currentColor}
-.log-body{max-height:190px;overflow:auto;padding:0 13px 12px;font-family:var(--font-mono);
-  font-size:11.5px;line-height:1.7;color:var(--muted);white-space:pre-wrap;word-break:break-word}
-.log-actions{display:flex;gap:8px;padding:0 13px 12px}
-.mini{height:32px;padding:0 11px;font-size:11.5px;border-radius:9px;border:1px solid var(--border);
-  background:var(--card);display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono)}
-.mini svg{width:12px;height:12px;stroke:currentColor}
-
-/* ---------- advanced ---------- */
-details.adv{border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--card-2)}
-details.adv summary{cursor:pointer;list-style:none;padding:13px 14px;display:flex;align-items:center;
-  gap:9px;font-size:13px;font-weight:600;font-family:var(--font-display)}
-details.adv summary::-webkit-details-marker{display:none}
-details.adv summary svg{width:15px;height:15px;stroke:var(--accent)}
-.adv-body{padding:0 14px 14px;display:grid;gap:14px}
-.field label{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;
-  font-weight:500;margin-bottom:6px;gap:10px}
-.field .val{font-family:var(--font-mono);font-size:12px;color:var(--accent)}
-.field .help{font-size:11px;color:var(--muted);margin-top:5px;line-height:1.4}
-input[type=range]{-webkit-appearance:none;width:100%;height:22px;background:transparent}
-input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:99px;
-  background:linear-gradient(90deg,var(--accent) 0%,var(--accent) var(--p,50%),var(--border) var(--p,50%))}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;
-  background:var(--card);border:2px solid var(--accent);margin-top:-7px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
-input[type=range]::-moz-range-track{height:4px;border-radius:99px;background:var(--border)}
-input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--card);
-  border:2px solid var(--accent)}
-
-/* ---------- compare ---------- */
-.compare-grid{display:grid;gap:12px}
-.take{display:flex;align-items:center;gap:12px;padding:13px;border:1px solid var(--border);
-  border-radius:var(--radius-sm);background:var(--card-2)}
-.take .name{font-family:var(--font-display);font-size:13.5px;min-width:96px}
-.take audio{width:100%;height:34px}
-.take video{width:100%;border-radius:10px;margin-top:8px}
-.empty{text-align:center;padding:30px 16px;color:var(--muted);font-size:13px}
-.empty svg{width:30px;height:30px;stroke:var(--border);margin-bottom:8px;display:inline-block}
-
-/* ---------- chat ---------- */
-.chat-wrap{display:flex;flex-direction:column;height:calc(100vh - 240px);min-height:340px;
-  border:1px solid var(--border);border-radius:var(--radius);background:var(--card);overflow:hidden}
-.chat-head{padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:9px}
-.chat-head .led{width:7px;height:7px;border-radius:50%;background:var(--accent)}
-.chat-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:13.5px;line-height:1.55;
-  animation:rise .28s var(--ease)}
-@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.msg.bot{background:var(--card-2);border:1px solid var(--border);align-self:flex-start;
-  border-bottom-left-radius:5px}
-.msg.me{background:var(--crimson);color:#fff;align-self:flex-end;border-bottom-right-radius:5px}
-.msg .chg{margin-top:6px;font-family:var(--font-mono);font-size:10.5px;color:var(--accent);
-  border-top:1px dashed var(--border);padding-top:6px}
-.chat-in{display:flex;gap:8px;padding:11px;border-top:1px solid var(--border);background:var(--card)}
-.chat-in input{height:42px}
-.send{width:42px;height:42px;border-radius:11px;background:var(--crimson);display:grid;
-  place-items:center;flex:0 0 auto;box-shadow:var(--glow)}
-.send svg{width:17px;height:17px;stroke:#fff}
-.typing{display:inline-flex;gap:3px;align-items:center}
-.typing i{width:5px;height:5px;border-radius:50%;background:var(--muted);animation:bob 1.2s infinite}
-.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
-@keyframes bob{0%,100%{transform:translateY(0);opacity:.4}50%{transform:translateY(-3px);opacity:1}}
-
-/* ---------- nav ---------- */
-nav.tabs{
-  position:fixed;bottom:0;left:0;right:0;z-index:50;display:flex;
-  background:color-mix(in srgb,var(--card) 94%,transparent);backdrop-filter:blur(16px);
-  border-top:1px solid var(--border);padding:6px 6px calc(6px + env(safe-area-inset-bottom));
-}
-nav.tabs button{flex:1;height:var(--tap);border-radius:12px;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:3px;color:var(--muted);font-size:10px;
-  font-weight:500;letter-spacing:.02em;transition:.2s}
-nav.tabs button svg{width:19px;height:19px;stroke:currentColor}
-nav.tabs button[aria-selected="true"]{color:var(--text);background:var(--accent-tint)}
-nav.tabs button[aria-selected="true"] svg{stroke:var(--accent)}
-
-/* ---------- toast ---------- */
-#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:80;display:flex;
-  flex-direction:column;gap:8px;align-items:center;pointer-events:none}
-.toast{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 15px;
-  font-size:12.5px;box-shadow:var(--shadow);display:flex;align-items:center;gap:8px;
-  animation:toastIn .3s var(--ease)}
-.toast svg{width:14px;height:14px;stroke:var(--accent)}
-@keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-.skel{height:12px;border-radius:6px;background:var(--skeleton);background-size:200% 100%;
-  animation:sk 1.4s infinite}
-@keyframes sk{0%{background-position:180% 0}100%{background-position:-80% 0}}
-
-/* ---------- desktop ---------- */
-@media(min-width:900px){
-  body{padding-bottom:24px}
-  .shell{display:grid;grid-template-columns:230px minmax(0,1fr);gap:26px;padding:0 24px;max-width:1240px}
-  nav.tabs{position:sticky;top:86px;bottom:auto;left:auto;right:auto;flex-direction:column;
-    border:1px solid var(--border);border-radius:var(--radius);padding:8px;height:fit-content;
-    background:var(--card);backdrop-filter:none;gap:4px;margin-top:18px}
-  nav.tabs button{flex-direction:row;justify-content:flex-start;gap:11px;font-size:13px;height:46px;
-    padding:0 13px;border-radius:11px}
-  nav.tabs button svg{width:18px;height:18px}
-  main{padding:18px 0 40px}
-  .grid{grid-template-columns:1.05fr .95fr;align-items:start}
-  .col{display:grid;gap:16px}
-  .engines{grid-template-columns:repeat(2,1fr)}
-  .chat-wrap{height:calc(100vh - 210px)}
-  #toasts{bottom:32px}
-}
-@media(min-width:900px) and (max-width:1100px){.grid{grid-template-columns:1fr}}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#06110C">
+  <meta name="description" content="Preview, dub, and compare Hindi voice takes in AniDub AI Studio.">
+  <title>AniDub AI | Dubbing Studio</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap">
+  <link rel="stylesheet" href="/static/studio.css">
+  <script type="module" src="/static/studio.js"></script>
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <div class="mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3 4.9 4.9M19.1 19.1l-1.4-1.4M17.7 6.3l1.4-1.4M4.9 19.1l1.4-1.4"/><circle cx="12" cy="12" r="3.4"/>
-      </svg>
-    </div>
-    <div>
-      <b>AniDub AI</b>
-      <small>Studio</small>
-    </div>
-  </div>
-  <div class="top-right">
-    <div class="gpu-pill" id="gpuPill" data-state="idle" title="GPU status">
-      <span class="dot"></span><span id="gpuText">GPU Off</span>
-    </div>
-    <button class="icon-btn" id="themeBtn" aria-label="Toggle light and dark mode" title="Light / Dark"></button>
-  </div>
-</header>
+  <!-- Lucide icons, ISC license. -->
+  <svg class="svg-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-clapperboard" viewBox="0 0 24 24"><path d="M20.2 6 3 11l-1-3.4a2 2 0 0 1 1.4-2.5l13.4-4a2 2 0 0 1 2.5 1.4ZM6.2 4.3l3.1 3.9m3-5.7 3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M22 12a10 10 0 0 1-10 10 10 10 0 0 1-4.4-1L2 22l1-5.6a10 10 0 0 1-1-4.4A10 10 0 0 1 12 2h.5a10 10 0 0 1 9.5 9.5z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 9 9 9 9 0 0 1-6.7-3M3 12V4m0 8h8m1-5v5l4 2"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5m5-5v12"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71m2.25 5.82a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+    <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></symbol>
+    <symbol id="i-audio" viewBox="0 0 24 24"><path d="M2 10v3m4-6v10m4-14v18m4-12v6m4-8v10m4-6v2"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2m10 0h2a1 1 0 0 1 1 1v2m0 10v2a1 1 0 0 1-1 1h-2m-10 0H5a1 1 0 0 1-1-1v-2"/><circle cx="12" cy="12" r="4"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6m8 14h8"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-9 9m7-1v6H5V7h6"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5m-5 10h5M17 7h5m-5 10h5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-3 5 5 5-5m-5 5V3"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Zm0 0L11 13"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m18 6-12 12M6 6l12 12"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/><circle cx="9" cy="7" r="4"/></symbol>
+  </svg>
 
-<div class="shell">
-  <nav class="tabs" role="tablist" aria-label="Sections">
-    <button role="tab" data-view="studio" aria-selected="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.3 5.2 5.7.6-4.3 3.8 1.3 5.6L12 15.4 7 18.2l1.3-5.6L4 8.8l5.7-.6z"/></svg>
-      Studio
-    </button>
-    <button role="tab" data-view="compare" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V9M10 19V5M16 15V8M22 18V7"/></svg>
-      Compare
-    </button>
-    <button role="tab" data-view="chat" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-5.2A8 8 0 1 1 21 12z"/></svg>
-      AI Chat
-    </button>
-    <button role="tab" data-view="history" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
-      History
-    </button>
-  </nav>
+  <a class="skip-link" href="#workspace">Skip to workspace</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="monogram" id="brandMark" viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="11" fill="#A31C1B"/>
+          <path d="M10 9.5 29.5 20 10 30.5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>
+          <g stroke="#fff" stroke-width="1.5" stroke-linecap="round">
+            <path d="M14 18v4"/><path d="M17.5 15v10"/><path d="M21 17v6"/><path d="M24.5 19v2"/>
+          </g>
+        </svg>
+        <span class="brand-name">AniDub AI</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-context">Voice production</span>
+      </div>
+      <div class="topbar-actions">
+        <div class="gpu-pill" id="gpuPill" data-state="off">
+          <span class="gpu-dot" aria-hidden="true"></span>
+          <span id="gpuText" class="mono">GPU Off</span>
+        </div>
+        <span class="sr-only" id="gpuAnnouncement" role="status"></span>
+        <button class="icon-button theme-button" id="themeBtn" type="button" aria-label="Switch color theme">
+          <svg class="icon sun-icon" aria-hidden="true"><use href="#i-sun"/></svg>
+          <svg class="icon moon-icon" aria-hidden="true"><use href="#i-moon"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
 
-  <main>
-    <!-- STUDIO -->
-    <section class="grid" id="view-studio">
-      <div class="col">
-        <div class="card">
-          <h3>
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-            Upload video
-          </h3>
-          <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a video file">
-            <span class="beam"></span>
-            <div class="drop-ico">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
-            </div>
-            <b id="dropTitle">Drop your video here</b>
-            <span class="muted" id="dropSub">MP4, MOV or MKV - tap to browse</span>
-            <input type="file" id="fileInput" accept="video/*" hidden />
-            <div class="url-row">
-              <input type="url" id="urlInput" placeholder="or paste a YouTube / video URL" aria-label="Video URL" />
-              <button class="btn" id="urlBtn" aria-label="Use this URL">
-                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13m0 0-5-5m5 5-5 5"/></svg>
+  <div class="shell">
+    <nav class="sidebar" aria-label="Workspace">
+      <div class="sidebar-heading eyebrow">Workspace</div>
+      <div class="navigation" role="tablist" aria-label="Workspace views">
+        <button class="nav-tab" id="tab-studio" type="button" role="tab" aria-selected="true" aria-controls="view-studio" data-view="studio">
+          <svg class="icon" aria-hidden="true"><use href="#i-clapperboard"/></svg><span>Studio</span>
+        </button>
+        <button class="nav-tab" id="tab-compare" type="button" role="tab" aria-selected="false" aria-controls="view-compare" data-view="compare" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg><span>Compare</span>
+        </button>
+        <button class="nav-tab" id="tab-chat" type="button" role="tab" aria-selected="false" aria-controls="view-chat" data-view="chat" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-message"/></svg><span>AI Chat</span>
+        </button>
+        <button class="nav-tab" id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="view-history" data-view="history" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span>
+        </button>
+      </div>
+      <div class="sidebar-foot">
+        <svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg>
+        <div><strong>Hindi Dubbing</strong><span class="muted">Production workspace</span></div>
+      </div>
+    </nav>
+
+    <main id="workspace" tabindex="-1">
+      <section id="view-studio" role="tabpanel" aria-labelledby="tab-studio">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow page-kicker">Production / Studio</p>
+            <h1>Dubbing Studio</h1>
+            <p class="page-summary">Create a Hindi voice track that keeps the original music and sound effects.</p>
+          </div>
+          <span class="technical-tag page-tag"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg> Hindi output</span>
+        </div>
+
+        <div class="studio-grid">
+          <div class="stack">
+            <section class="panel source-panel" aria-labelledby="source-heading">
+              <div class="section-head">
+                <span class="section-number mono" aria-hidden="true">01</span>
+                <div><h2 id="source-heading">Source video</h2><p>Add the clip you want to dub.</p></div>
+              </div>
+              <button type="button" id="drop" class="drop" aria-describedby="formatHint">
+                <span class="drop-icon"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></span>
+                <span class="drop-label"><strong>Drop a video here</strong><span id="formatHint">MP4, MOV, or MKV</span></span>
+                <span class="browse-label">Browse files</span>
               </button>
-            </div>
+              <input id="fileInput" type="file" accept="video/*,.mkv,.mov" hidden>
+
+              <form id="urlForm" class="url-pill" novalidate>
+                <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+                <label class="sr-only" for="urlInput">Video URL</label>
+                <input id="urlInput" type="url" inputmode="url" placeholder="Paste a video or YouTube URL" autocomplete="off" spellcheck="false" aria-describedby="sourceError">
+                <button class="url-button" type="submit" aria-label="Preview URL"><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+              </form>
+              <p class="inline-error" id="sourceError" role="alert" hidden></p>
+
+              <section class="preview" id="preview" aria-label="Video preview" hidden>
+                <div class="preview-top">
+                  <div class="preview-frame" id="previewFrame" data-loading="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-film"/></svg>
+                    <video id="previewVideo" preload="metadata" muted playsinline aria-hidden="true"></video>
+                    <img id="previewImage" alt="" hidden>
+                  </div>
+                  <div class="preview-title">
+                    <p class="eyebrow" id="sourceKind">Video preview</p>
+                    <h3 id="sourceName"></h3>
+                    <p class="muted" id="sourceMeta"></p>
+                  </div>
+                  <button class="icon-button clear-button" type="button" id="clearSource" aria-label="Remove source video"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+                </div>
+                <div id="transfer" class="transfer" hidden>
+                  <div class="transfer-label"><span id="transferText">Preparing video</span><span class="mono" id="transferValue"></span></div>
+                  <progress id="transferBar" max="100" aria-label="Media preparation progress"></progress>
+                </div>
+                <dl class="preview-stats">
+                  <div><dt>Duration</dt><dd id="durationValue">--:--</dd></div>
+                  <div><dt>Est. GPU time</dt><dd id="gpuEstimate">--</dd></div>
+                  <div><dt>Est. credit cost</dt><dd id="creditEstimate">--</dd></div>
+                </dl>
+                <p class="estimate-note muted" id="estimateNote"></p>
+              </section>
+            </section>
+
+            <section class="panel engine-panel" aria-labelledby="engine-heading">
+              <div class="section-head">
+                <span class="section-number mono" aria-hidden="true">02</span>
+                <div><h2 id="engine-heading">Voice engine</h2><p>Choose how your Hindi voices are rendered.</p></div>
+              </div>
+              <fieldset class="engine-grid" id="engines">
+                <legend class="sr-only">Voice engine</legend>
+                <label class="engine">
+                  <input type="radio" name="engine" value="chatterbox" checked>
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>Chatterbox</strong><span>Expressive tone</span></span>
+                </label>
+                <label class="engine">
+                  <input type="radio" name="engine" value="voxcpm2">
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>VoxCPM2</strong><span>Detailed voices</span></span>
+                </label>
+                <label class="engine">
+                  <input type="radio" name="engine" value="omnivoice">
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>OmniVoice</strong><span>Clean cloning</span></span>
+                </label>
+                <label class="engine">
+                  <input type="radio" name="engine" value="all">
+                  <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>Compare All 3</strong><span>Three takes</span></span>
+                </label>
+              </fieldset>
+              <div class="job-actions" id="jobActions">
+                <button class="button primary" id="startBtn" type="button" aria-disabled="true" aria-describedby="startHint">
+                  <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="startLabel">Start Dubbing</span>
+                </button>
+                <button class="button secondary cancel-button" id="cancelBtn" type="button" hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><span id="cancelLabel">Cancel Job</span>
+                </button>
+              </div>
+              <p class="control-note muted" id="startHint">Add a source video to start a dub.</p>
+              <div id="cancelHelp" class="cancel-help" hidden>
+                <p class="inline-error" id="cancelError" role="alert"></p>
+                <a class="button compact" id="providerRun" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Open Kaggle run</a>
+              </div>
+            </section>
+
+            <details class="panel drawer advanced" id="advanced">
+              <summary><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Advanced settings</span><span class="drawer-meta mono" id="idleSetting">2 min idle stop</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+              <div class="advanced-body" id="advBody"><p class="muted">Loading settings...</p></div>
+            </details>
+          </div>
+
+          <div class="stack">
+            <section class="panel progress-panel" id="progressPanel" data-running="false" aria-labelledby="progress-heading">
+              <div class="section-head monitor-heading">
+                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></span>
+                <h2 id="progress-heading">Live session</h2>
+                <span class="technical-tag status-tag" id="sessionTag" data-state="idle">Standby</span>
+              </div>
+              <ol class="stages" id="steps" aria-label="Dubbing stages">
+                <li data-state="pending"><span class="mono">01</span><span>Split</span><span class="sr-only">Music separation: waiting</span></li>
+                <li data-state="pending"><span class="mono">02</span><span>Cast</span><span class="sr-only">Speaker detection: waiting</span></li>
+                <li data-state="pending"><span class="mono">03</span><span>Overlap</span><span class="sr-only">Overlap separation: waiting</span></li>
+                <li data-state="pending"><span class="mono">04</span><span>ASR</span><span class="sr-only">Transcription: waiting</span></li>
+                <li data-state="pending"><span class="mono">05</span><span>Hindi</span><span class="sr-only">Hindi translation: waiting</span></li>
+                <li data-state="pending"><span class="mono">06</span><span>Clone</span><span class="sr-only">Voice cloning: waiting</span></li>
+              </ol>
+              <div class="activity" id="activity" data-state="idle">
+                <span class="equalizer" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                <div class="activity-copy">
+                  <p class="activity-title" id="jobTitle" role="status">Waiting for a job</p>
+                  <p class="muted" id="jobMeta">Start a dub to see each stage here.</p>
+                </div>
+                <span class="mono activity-time" id="elapsed" aria-hidden="true" hidden></span>
+              </div>
+              <details class="drawer logs" id="logsBox">
+                <summary><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Live logs</span><span class="drawer-meta mono" id="logCount">0 lines</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+                <div class="log-inner">
+                  <div class="log-actions">
+                    <button class="button compact" type="button" id="copyLogs" disabled><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Logs</button>
+                    <a class="button compact" id="openLogs" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Full log</a>
+                  </div>
+                  <pre id="logBody">Waiting for a job...</pre>
+                </div>
+              </details>
+              <p class="backend-line muted"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span id="backendNote">Checking GPU provider...</span></p>
+            </section>
+
+            <section class="panel output-panel" aria-labelledby="output-heading">
+              <div class="section-head monitor-heading">
+                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-film"/></svg></span>
+                <h2 id="output-heading">Output monitor</h2>
+                <span class="technical-tag status-tag" id="outputTag" data-state="idle">Standby</span>
+              </div>
+              <div id="resultBody">
+                <div class="monitor-empty">
+                  <div class="monitor-frame" aria-hidden="true"><span class="frame-top mono">OUTPUT / 01</span><svg viewBox="0 0 144 42" class="monitor-wave" fill="none"><path d="M2 21h140M16 17v8m7-10v12m7-17v22m7-15v8m7-18v28m7-32v36m7-28v20m7-15v10m7-25v40m7-31v22m7-25v28m7-20v12m7-23v34m7-27v20m7-15v10m7-13v16m7-11v6"/></svg><span class="frame-bottom mono">A / B</span></div>
+                  <strong>No render yet</strong>
+                  <p class="muted">Your Hindi dub and downloads will appear here.</p>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel speaker-panel" id="speakerPanel" aria-labelledby="speaker-heading" hidden>
+              <div class="section-head monitor-heading">
+                <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg></span>
+                <h2 id="speaker-heading">Detected speakers</h2>
+              </div>
+              <div id="speakerBody" class="speaker-body"></div>
+            </section>
           </div>
         </div>
+      </section>
 
-        <div class="card">
-          <h3>
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-            Voice engine
-            <span class="chip">Hindi output</span>
-          </h3>
-          <div class="engines" id="engines" role="group" aria-label="Voice engine"></div>
-          <button class="cta" id="startBtn" style="margin-top:14px">
-            <span class="shine"></span>
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 13 8-13 8z"/></svg>
-            Start Dubbing
-          </button>
-          <div class="hint" id="startHint">Upload a video or paste a URL to enable Start Dubbing</div>
-          <div class="muted" id="backendNote" style="margin-top:6px;text-align:center;font-size:11px"></div>
-        </div>
+      <section id="view-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
+        <div class="page-heading"><div><p class="eyebrow page-kicker">Production / Compare</p><h1>Compare takes</h1><p class="page-summary">Hear how each engine handles the same scene.</p></div></div>
+        <section class="panel" aria-labelledby="compare-heading">
+          <div class="section-head monitor-heading"><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg></span><h2 id="compare-heading">Voice takes</h2><span class="technical-tag" id="takeCount">0 takes</span></div>
+          <div id="compareBody"></div>
+          <button class="button secondary" type="button" id="chooseCompare"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>Set up a comparison</button>
+        </section>
+      </section>
 
-        <details class="adv">
-          <summary>
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 20.4 11a2 2 0 1 1 0 4z"/></svg>
-            Advanced settings
-          </summary>
-          <div class="adv-body" id="advBody"></div>
-        </details>
-      </div>
-
-      <div class="col">
-        <div class="card">
-          <h3>
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5 7 4-14L16 12h5"/></svg>
-            Live progress
-          </h3>
-          <div class="steps" id="steps"></div>
-          <div class="muted" id="jobMeta" style="margin-top:10px">No job yet</div>
-          <details class="logs" id="logsBox">
-            <summary>
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 4-4-4-4M12 19h8"/></svg>
-              Live logs
-            </summary>
-            <div class="log-actions">
-              <button class="mini" id="copyLogs">
-                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
-                Copy logs
-              </button>
-              <button class="mini" id="openLogs">
-                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>
-                Full log
-              </button>
-            </div>
-            <div class="log-body" id="logBody">Waiting for a job...</div>
-          </details>
-        </div>
-        <div class="card" id="resultCard" style="display:none">
-          <h3>
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-            Output
-          </h3>
-          <div id="resultBody"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- COMPARE -->
-    <section id="view-compare" style="display:none;padding-top:18px">
-      <div class="card">
-        <h3>
-          <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V9M10 19V5M16 15V8M22 18V7"/></svg>
-          Compare all 3 engines
-        </h3>
-        <p class="muted" style="margin:0 0 14px">Pick "Compare All 3" in the Studio tab and start a dub. Every engine's Hindi take appears here so you can judge by ear.</p>
-        <div class="compare-grid" id="compareBody">
-          <div class="empty">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round"><path d="M4 17V9M10 19V5M16 15V8M22 18V7"/></svg>
-            <div>Nothing to compare yet</div>
+      <section id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+        <div class="page-heading"><div><p class="eyebrow page-kicker">Production / AI Chat</p><h1>Settings assistant</h1><p class="page-summary">Describe how you want the next dub to sound.</p></div></div>
+        <section class="panel chat-panel" aria-labelledby="chat-heading">
+          <div class="section-head monitor-heading"><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg></span><h2 id="chat-heading">Studio assistant</h2><span class="technical-tag mono">particle</span></div>
+          <div class="chat-body" id="chatBody" role="log" aria-labelledby="chat-heading" tabindex="0">
+            <div class="message assistant-message"><p>I can tune the voice, switch engines, or adjust the background mix. Tell me what you want to hear in your next take.</p></div>
           </div>
-        </div>
-      </div>
-    </section>
+          <div class="suggestions" id="suggestions" aria-label="Suggested messages">
+            <button class="button compact" type="button" data-message="Make the next dub more emotional.">More emotional</button>
+            <button class="button compact" type="button" data-message="Fix the Hindi accent.">Fix Hindi accent</button>
+            <button class="button compact" type="button" data-message="Switch the voice engine to VoxCPM2.">Try VoxCPM2</button>
+            <button class="button compact" type="button" data-message="Boost BGM in the Hindi mix.">Boost BGM</button>
+          </div>
+          <form class="chat-form" id="chatForm">
+            <label for="chatInput" class="sr-only">Message the settings assistant</label>
+            <input id="chatInput" type="text" placeholder="Ask about the next dub..." autocomplete="off" required>
+            <button class="button primary send-button" type="submit" id="chatSend" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
+          </form>
+        </section>
+      </section>
 
-    <!-- CHAT -->
-    <section id="view-chat" style="display:none;padding-top:18px">
-      <div class="chat-wrap">
-        <div class="chat-head">
-          <span class="led"></span>
-          <b style="font-family:var(--font-display);font-size:13.5px">Settings assistant</b>
-          <span class="muted" style="margin-left:auto">Hindi or English</span>
-        </div>
-        <div class="chat-body" id="chatBody">
-          <div class="msg bot">Namaste. Bataiye kaisa dub chahiye - jaise "voice robotic lag rahi hai, emotion badhao" - main settings khud badal dunga.</div>
-        </div>
-        <div class="chat-in">
-          <input type="text" id="chatInput" placeholder="Type in Hindi or English..." aria-label="Chat message" />
-          <button class="send" id="chatSend" aria-label="Send">
-            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 16-8-6 16-2.5-6.5z"/></svg>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- HISTORY -->
-    <section id="view-history" style="display:none;padding-top:18px">
-      <div class="card">
-        <h3>
-          <svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
-          Latest run
-        </h3>
-        <div id="historyBody"><div class="skel" style="width:70%"></div></div>
-      </div>
-    </section>
-  </main>
-</div>
-
-<div id="toasts"></div>
-
-<script>
-(() => {
-"use strict";
-const $ = (id) => document.getElementById(id);
-const API = "";
-let state = { settings: null, job: null, engines: [] };
-let currentView = "studio";
-let pickedSource = "";
-let busy = false;
-
-/* ---------------- theme ---------------- */
-const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg>';
-function applyTheme(mode) {
-  document.documentElement.setAttribute("data-theme", mode);
-  $("themeBtn").innerHTML = mode === "dark" ? SUN : MOON;
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = mode === "dark" ? "#06110C" : "#F7F6F2";
-}
-function initTheme() {
-  const saved = localStorage.getItem("anidub-theme");
-  const sys = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  applyTheme(saved || sys);
-}
-$("themeBtn").addEventListener("click", () => {
-  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-  localStorage.setItem("anidub-theme", next);
-  applyTheme(next);
-  toast(next === "dark" ? "Dark studio" : "Light studio");
-});
-initTheme();
-
-/* ---------------- toast ---------------- */
-function toast(text) {
-  const el = document.createElement("div");
-  el.className = "toast";
-  el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span></span>';
-  el.querySelector("span").textContent = text;
-  $("toasts").appendChild(el);
-  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; }, 1900);
-  setTimeout(() => el.remove(), 2300);
-}
-
-/* ---------------- nav ---------------- */
-document.querySelectorAll("nav.tabs button").forEach((btn) => {
-  btn.addEventListener("click", () => switchView(btn.dataset.view));
-});
-function switchView(view) {
-  currentView = view;
-  document.querySelectorAll("nav.tabs button").forEach((b) =>
-    b.setAttribute("aria-selected", String(b.dataset.view === view)));
-  ["studio", "compare", "chat", "history"].forEach((name) => {
-    $("view-" + name).style.display = name === view ? "" : "none";
-  });
-  if (view === "compare") renderCompare();
-  if (view === "history") renderHistory();
-}
-
-/* ---------------- engine cards ---------------- */
-const ENGINE_META = {
-  chatterbox: { label: "Chatterbox", desc: "Multilingual Hindi clone, keeps the original timbre", tag: "fast" },
-  voxcpm2: { label: "VoxCPM2", desc: "48 kHz cloning with mood control, richest detail", tag: "48k" },
-  omnivoice: { label: "OmniVoice", desc: "Zero-shot clone, light and stable", tag: "zero-shot" },
-  all: { label: "Compare All 3", desc: "All three takes, side by side", tag: "3x" }
-};
-function renderEngines(selected) {
-  const box = $("engines");
-  box.innerHTML = "";
-  Object.entries(ENGINE_META).forEach(([key, meta]) => {
-    const btn = document.createElement("button");
-    btn.className = "engine";
-    btn.type = "button";
-    btn.setAttribute("aria-pressed", String(key === selected));
-    btn.innerHTML = '<span class="tag"></span><b></b><span class="desc"></span>';
-    btn.querySelector(".tag").textContent = meta.tag;
-    btn.querySelector("b").textContent = meta.label;
-    btn.querySelector(".desc").textContent = meta.desc;
-    btn.addEventListener("mousemove", (ev) => {
-      const r = btn.getBoundingClientRect();
-      btn.style.setProperty("--mx", ((ev.clientX - r.left) / r.width) * 100 + "%");
-      btn.style.setProperty("--my", ((ev.clientY - r.top) / r.height) * 100 + "%");
-    });
-    btn.addEventListener("click", () => saveSettings({ tts_engine: key }));
-    box.appendChild(btn);
-  });
-}
-
-/* ---------------- advanced settings ---------------- */
-const ADV = [
-  ["exaggeration", "Emotion strength", 0, 1.5, 0.05, "Higher is more expressive, lower is calmer."],
-  ["cfg_weight", "Voice cloning guidance", 0, 1, 0.05, "How tightly the clone sticks to the reference voice."],
-  ["bgm_duck_db", "Music ducking", -40, 0, 1, "How far background music drops under the Hindi voice."],
-  ["speed_max", "Max speed up", 1, 2, 0.05, "Upper limit when a line must fit the original timing."],
-  ["auto_stop_minutes", "Auto-stop minutes", 1, 30, 1, "GPU shuts down after this much idle time."]
-];
-function renderAdv(settings) {
-  const body = $("advBody");
-  body.innerHTML = "";
-  ADV.forEach(([key, label, min, max, step, help]) => {
-    const wrap = document.createElement("div");
-    wrap.className = "field";
-    const value = settings ? settings[key] : min;
-    wrap.innerHTML = '<label><span></span><span class="val"></span></label>' +
-      '<input type="range" min="' + min + '" max="' + max + '" step="' + step + '" />' +
-      '<div class="help"></div>';
-    wrap.querySelector("label span").textContent = label;
-    wrap.querySelector(".help").textContent = help;
-    const range = wrap.querySelector("input");
-    const val = wrap.querySelector(".val");
-    const paint = () => {
-      val.textContent = Number(range.value).toFixed(step < 1 ? 2 : 0).replace(/\.00$/, "");
-      range.style.setProperty("--p", ((range.value - min) / (max - min)) * 100 + "%");
-    };
-    range.value = value;
-    paint();
-    range.addEventListener("input", paint);
-    range.addEventListener("change", () => {
-      const patch = {};
-      patch[key] = step < 1 ? Number(range.value) : parseInt(range.value, 10);
-      saveSettings(patch);
-    });
-    body.appendChild(wrap);
-  });
-}
-
-/* ---------------- api ---------------- */
-async function api(path, options) {
-  const res = await fetch(path, Object.assign({ headers: { "content-type": "application/json" } },
-    options || {}));
-  const text = await res.text();
-  let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { raw: text }; }
-  if (!res.ok) throw new Error(data.error || data.detail || ("HTTP " + res.status));
-  return data;
-}
-
-async function loadState() {
-  try {
-    const data = await api("/api/state");
-    state = data;
-    renderEngines(data.settings ? data.settings.tts_engine : "chatterbox");
-    renderAdv(data.settings);
-    if (data.job) paintJob(data.job);
-    const note = $("backendNote");
-    if (data.lightning && !data.lightning.ready) {
-      note.textContent = "GPU: " + (data.lightning.detail || "lightning not ready") + " - using Kaggle T4";
-    } else if (data.lightning) {
-      note.textContent = "GPU: Lightning T4 ready";
-    }
-  } catch (err) {
-    toast("Server not reachable");
-  }
-}
-
-async function saveSettings(patch) {
-  try {
-    const data = await api("/api/settings", { method: "POST", body: JSON.stringify(patch) });
-    state.settings = data.settings;
-    renderEngines(data.settings.tts_engine);
-    renderAdv(data.settings);
-    toast("Saved");
-  } catch (err) { toast(err.message); }
-}
-
-/* ---------------- upload ---------------- */
-const drop = $("drop");
-$("fileInput").addEventListener("change", (ev) => {
-  const file = ev.target.files && ev.target.files[0];
-  if (file) uploadFile(file);
-});
-drop.addEventListener("click", (ev) => {
-  if (ev.target.closest("input[type=url]") || ev.target.closest("button")) return;
-  $("fileInput").click();
-});
-["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (ev) => {
-  ev.preventDefault(); drop.classList.add("drag", "active");
-}));
-["dragleave", "drop"].forEach((name) => drop.addEventListener(name, (ev) => {
-  ev.preventDefault(); drop.classList.remove("drag", "active");
-}));
-drop.addEventListener("drop", (ev) => {
-  const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
-  if (file) uploadFile(file);
-});
-$("urlBtn").addEventListener("click", () => {
-  const url = $("urlInput").value.trim();
-  if (!url) { toast("Paste a URL first"); return; }
-  pickedSource = url;
-  $("dropTitle").textContent = "URL selected";
-  $("dropSub").textContent = url.slice(0, 64);
-  refreshCta();
-  toast("URL ready");
-});
-
-async function uploadFile(file) {
-  $("dropTitle").textContent = "Uploading...";
-  $("dropSub").textContent = file.name;
-  try {
-    const res = await fetch("/api/upload", {
-      method: "POST",
-      headers: { "x-filename": file.name, "content-type": "application/octet-stream" },
-      body: file
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "upload failed");
-    pickedSource = data.path;
-    $("dropTitle").textContent = file.name;
-    $("dropSub").textContent = (file.size / 1048576).toFixed(1) + " MB ready";
-    toast("Uploaded");
-  } catch (err) {
-    $("dropTitle").textContent = "Drop your video here";
-    $("dropSub").textContent = "MP4, MOV or MKV - tap to browse";
-    toast(err.message);
-  }
-  refreshCta();
-}
-
-function refreshCta() {
-  const ok = Boolean(pickedSource) && !busy;
-  $("startBtn").disabled = !ok;
-  $("startHint").textContent = busy ? "Job running - live progress on the right"
-    : (pickedSource ? "Ready - tap Start Dubbing" : "Upload a video or paste a URL to enable Start Dubbing");
-}
-
-/* ---------------- job ---------------- */
-$("startBtn").addEventListener("click", async () => {
-  if (!pickedSource) { toast("Choose a video first"); return; }
-  try {
-    busy = true; refreshCta();
-    await api("/api/jobs", { method: "POST", body: JSON.stringify({ source: pickedSource }) });
-    toast("Dubbing started");
-    poll();
-  } catch (err) {
-    busy = false; refreshCta(); toast(err.message);
-  }
-});
-
-const STEP_NAMES = ["Music Split", "Speakers", "Overlap", "Transcribe", "Hindi", "Voice Clone"];
-function renderSteps(job) {
-  const box = $("steps");
-  box.innerHTML = "";
-  const states = job && job.stages ? job.stages : [];
-  STEP_NAMES.forEach((name, index) => {
-    const item = document.createElement("div");
-    item.className = "step";
-    const st = states[index] ? states[index].state : "pending";
-    item.dataset.state = job && job.status === "idle" ? "pending" : st;
-    const num = String(index + 1).padStart(2, "0");
-    item.innerHTML = '<span class="bulb">' + num + '</span><span class="lbl"></span>';
-    item.querySelector(".lbl").textContent = name;
-    if (st === "done") item.querySelector(".bulb").innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
-    box.appendChild(item);
-  });
-}
-
-function paintJob(job) {
-  if (!job || job.status === "idle") {
-    renderSteps(null);
-    $("gpuPill").dataset.state = "idle";
-    $("gpuText").textContent = "GPU Off";
-    return;
-  }
-  renderSteps(job);
-  const running = job.status === "running" || job.status === "queued";
-  $("gpuPill").dataset.state = running ? "running" : "idle";
-  if (running && job.auto_stop_seconds_left) {
-    $("gpuText").textContent = "Auto-Stop in " + job.auto_stop_seconds_left + "s";
-  } else if (job.status === "done") {
-    $("gpuText").textContent = "GPU Off";
-  } else if (job.status === "failed") {
-    $("gpuText").textContent = "Failed";
-  } else {
-    $("gpuText").textContent = "Starting";
-  }
-  const meta = [];
-  meta.push(job.status.toUpperCase());
-  meta.push("stage " + (job.stage_index + 1) + "/6 " + (job.stage_name || ""));
-  if (job.seconds) meta.push(job.seconds + "s");
-  if (job.error) meta.push(job.error);
-  $("jobMeta").textContent = meta.join("  -  ");
-  if (job.logs && job.logs.length) {
-    const body = $("logBody");
-    body.textContent = job.logs.join("\n");
-    body.scrollTop = body.scrollHeight;
-  }
-  busy = job.status === "running" || job.status === "queued";
-  refreshCta();
-  if (job.status === "done" && job.outputs && job.outputs.length) {
-    renderOutputs(job);
-  }
-  if (currentView === "history") renderHistory();
-}
-
-function renderOutputs(job) {
-  const card = $("resultCard");
-  const body = $("resultBody");
-  card.style.display = "";
-  body.innerHTML = "";
-  job.outputs.forEach((out) => {
-    const row = document.createElement("div");
-    row.className = "take";
-    row.style.flexDirection = "column";
-    row.style.alignItems = "stretch";
-    const label = document.createElement("div");
-    label.className = "name";
-    label.textContent = (ENGINE_META[out.engine] || { label: out.engine }).label;
-    row.appendChild(label);
-    if (out.video) {
-      const video = document.createElement("video");
-      video.controls = true; video.src = out.video; video.style.width = "100%";
-      video.style.borderRadius = "10px"; video.style.marginTop = "8px";
-      row.appendChild(video);
-    }
-    body.appendChild(row);
-  });
-}
-
-function renderCompare() {
-  const box = $("compareBody");
-  const job = state.job;
-  if (!job || !job.outputs || job.outputs.length < 2) {
-    box.innerHTML = '<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round"><path d="M4 17V9M10 19V5M16 15V8M22 18V7"/></svg><div>Nothing to compare yet</div></div>';
-    return;
-  }
-  box.innerHTML = "";
-  job.outputs.forEach((out) => {
-    const row = document.createElement("div");
-    row.className = "take";
-    row.style.flexDirection = "column";
-    row.style.alignItems = "stretch";
-    row.innerHTML = '<div class="name"></div>';
-    row.querySelector(".name").textContent = (ENGINE_META[out.engine] || { label: out.engine }).label;
-    if (out.audio) {
-      const audio = document.createElement("audio");
-      audio.controls = true; audio.src = out.audio; audio.style.marginTop = "8px";
-      row.appendChild(audio);
-    }
-    if (out.video) {
-      const video = document.createElement("video");
-      video.controls = true; video.src = out.video;
-      row.appendChild(video);
-    }
-    box.appendChild(row);
-  });
-}
-
-function renderHistory() {
-  const box = $("historyBody");
-  const job = state.job;
-  if (!job || job.status === "idle") { box.innerHTML = '<div class="muted">No runs yet.</div>'; return; }
-  box.innerHTML = "";
-  const row = document.createElement("div");
-  row.innerHTML = '<div class="muted"></div>';
-  row.querySelector(".muted").textContent =
-    job.id + " - " + job.status + " - " + (job.seconds || 0) + "s - engine " + (job.settings ? job.settings.tts_engine : "");
-  box.appendChild(row);
-}
-
-let pollTimer = null;
-function poll() {
-  if (pollTimer) return;
-  pollTimer = setInterval(async () => {
-    try {
-      const job = await api("/api/jobs/latest");
-      state.job = job;
-      paintJob(job);
-      if (job.status === "done" || job.status === "failed") {
-        clearInterval(pollTimer); pollTimer = null;
-        if (job.status === "done") toast("Dub ready");
-        else toast("Job failed");
-      }
-    } catch (err) { /* keep polling on transient errors */ }
-  }, 2000);
-}
-
-/* ---------------- logs ---------------- */
-$("copyLogs").addEventListener("click", async () => {
-  const text = $("logBody").textContent || "";
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("Logs copied");
-  } catch (err) { toast("Copy blocked by browser"); }
-});
-$("openLogs").addEventListener("click", () => {
-  if (!state.job || !state.job.id) { toast("No job yet"); return; }
-  window.open("/api/jobs/" + state.job.id + "/logs", "_blank");
-});
-
-/* ---------------- chat ---------------- */
-const chatBody = $("chatBody");
-function addMsg(text, who, changed) {
-  const el = document.createElement("div");
-  el.className = "msg " + who;
-  el.textContent = text;
-  if (changed && Object.keys(changed).length) {
-    const box = document.createElement("div");
-    box.className = "chg";
-    box.textContent = Object.entries(changed).map(([k, v]) => k + "=" + v).join("  ");
-    el.appendChild(box);
-  }
-  chatBody.appendChild(el);
-  chatBody.scrollTop = chatBody.scrollHeight;
-  return el;
-}
-async function sendChat() {
-  const input = $("chatInput");
-  const text = input.value.trim();
-  if (!text) return;
-  input.value = "";
-  addMsg(text, "me");
-  const bubble = addMsg("", "bot");
-  bubble.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
-  try {
-    const data = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: text }) });
-    bubble.textContent = data.reply || "Done.";
-    if (data.changed && Object.keys(data.changed).length) {
-      const box = document.createElement("div");
-      box.className = "chg";
-      box.textContent = Object.entries(data.changed).map(([k, v]) => k + "=" + v).join("  ");
-      bubble.appendChild(box);
-      const fresh = await api("/api/state");
-      state.settings = fresh.settings;
-      renderEngines(fresh.settings.tts_engine);
-      renderAdv(fresh.settings);
-    }
-  } catch (err) {
-    bubble.textContent = "Assistant offline: " + err.message;
-  }
-}
-$("chatSend").addEventListener("click", sendChat);
-$("chatInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendChat(); });
-
-/* ---------------- boot ---------------- */
-loadState().then(poll);
-setInterval(loadState, 15000);
-})();
-</script>
+      <section id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+        <div class="page-heading"><div><p class="eyebrow page-kicker">Production / History</p><h1>Run history</h1><p class="page-summary">Revisit your latest job, logs, and exports.</p></div></div>
+        <section class="panel" aria-labelledby="history-heading">
+          <div class="section-head monitor-heading"><span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></span><h2 id="history-heading">Latest run</h2></div>
+          <div id="historyBody"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+  <div id="toasts" class="toasts" role="status"></div>
 </body>
 </html>
