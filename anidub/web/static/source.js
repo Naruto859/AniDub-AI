@@ -37,6 +37,12 @@ export function setupSource(onChange) {
   function estimates() {
     const duration = current?.duration;
     fill(byId("durationValue"), duration > 0 ? timecode(duration) : "--:--");
+    if (provider === "colab") {
+      fill(byId("gpuEstimate"), "--");
+      fill(byId("creditEstimate"), "--");
+      fill(byId("estimateNote"), "Colab runs outside this Studio.");
+      return;
+    }
     if (!duration) {
       fill(byId("gpuEstimate"), "--");
       fill(byId("creditEstimate"), "--");

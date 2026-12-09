@@ -1,6 +1,9 @@
-import { api, byId, element, fill, icon, link, post, safeText, settingChange, setupSettings, timecode, toast, ENGINE_NAME } from "./controls.js?v=polish";
-import { setupSource } from "./source.js?v=polish";
-import { emptyState, jobTakes, setupPlayback } from "./playback.js?v=polish";
+import { api, byId, element, fill, icon, post, safeText, settingChange, setupSettings, timecode, toast } from "./controls.js?v=polish";
+import { setupSource } from "./source.js?v=final-studio";
+import { jobTakes, setupPlayback } from "./playback.js?v=final-studio";
+import { setupCompute } from "./compute.js?v=final-studio";
+import { setupLogs } from "./logs.js?v=final-studio";
+import { setupHistory } from "./history.js?v=final-studio";
 
 const STAGES = [
   ["Music Split", "Separating music and sound effects..."],
@@ -16,7 +19,7 @@ const nav = [...document.querySelectorAll(".nav-tab")];
 const navList = document.querySelector(".navigation");
 const navIndicator = navList.querySelector(".nav-indicator");
 const desktop = matchMedia("(min-width: 900px)");
-const state = { job: null, settings: { tts_engine: "chatterbox" }, provider: "", starting: false, cancelling: false };
+const state = { job: null, settings: { tts_engine: "chatterbox" }, features: {}, starting: false, cancelling: false };
 let view = "studio";
 let settingsQueue = Promise.resolve();
 let settingsPending = 0;
@@ -26,20 +29,24 @@ let pollRunning = false;
 let connectionLost = false;
 let chatWaiting = false;
 let announcedGpu = "";
-let lastHistory;
-let lastLogs;
 let lastCancelError = "";
-let logJob = "";
-let logLines = [];
-const logCursor = element("span", "log-cursor");
-logCursor.setAttribute("aria-hidden", "true");
 
 const playback = setupPlayback();
+const logs = setupLogs();
+const runHistory = setupHistory(playback, logs, () => setView("studio"));
 const source = setupSource(refreshActions);
 const settings = setupSettings(saveSettings);
+const compute = setupCompute(() => {
+  configureSource();
+  refreshActions();
+});
 
 function setView(next, focus = true, animate = false, writeHash = true) {
-  if (view !== next) playback.pause();
+  if (view !== next) {
+    playback.pause();
+    if (view === "compare") playback.leaveCompare();
+    if (view === "history") runHistory.leave();
+  }
   view = next;
   navList.dataset.slide = String(animate);
   navIndicator.style.setProperty("--nav-index", String(nav.findIndex(tab => tab.dataset.view === next)));
@@ -52,7 +59,7 @@ function setView(next, focus = true, animate = false, writeHash = true) {
     if (selected && focus) tab.focus({ preventScroll: true });
   }
   if (next === "compare") playback.compare(state.job);
-  if (next === "history") paintHistory();
+  if (next === "history") runHistory.enter(state.job, state.features.run_history === true);
   if (focus) window.scrollTo(0, 0);
 }
 
@@ -87,61 +94,21 @@ for (const [index, tab] of nav.entries()) {
   });
 }
 
-function paintLogs(job, running) {
-  const lines = Array.isArray(job?.logs) ? job.logs.map(safeText) : [];
-  const activeId = job?.id || "";
-  const text = lines.join("\n");
-  const update = text !== lastLogs || activeId !== logJob || (!lines.length && running !== logCursor.isConnected);
-  const body = byId("logBody");
-  if (update) {
-    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 28;
-    let overlap = 0;
-    if (activeId === logJob && logLines.length) {
-      overlap = Math.min(logLines.length, lines.length);
-      while (overlap && !logLines.slice(-overlap).every((line, index) => line === lines[index])) overlap--;
-    }
-    logCursor.remove();
-    if (overlap) {
-      for (let index = logLines.length - overlap; index > 0; index--) body.firstElementChild.remove();
-      body.querySelectorAll(".fresh").forEach(line => line.classList.remove("fresh"));
-    } else {
-      body.replaceChildren();
-    }
-    if (lines.length) {
-      const batch = document.createDocumentFragment();
-      for (let index = overlap; index < lines.length; index++) {
-        const fresh = running && index >= lines.length - 4 && !byId("logsBox").hidden;
-        const line = element("span", fresh ? "log-line fresh" : "log-line", lines[index]);
-        line.append("\n");
-        batch.append(line);
-      }
-      body.append(batch);
-    } else {
-      fill(body, running ? "Waiting for the first log line..." : "Waiting for a job...");
-    }
-    if (running) body.append(logCursor);
-    if (follow) body.scrollTop = body.scrollHeight;
-    fill(byId("logCount"), lines.length + (lines.length === 1 ? " line" : " lines"));
-    lastLogs = text;
-    logJob = activeId;
-    logLines = lines;
-  } else if (running && !logCursor.isConnected) {
-    body.append(logCursor);
-  } else if (!running) {
-    logCursor.remove();
-  }
-  byId("copyLogs").disabled = !lines.length;
-}
-
 function refreshActions() {
   const running = ACTIVE.has(state.job?.status);
+  const companion = compute.selection === "colab";
   const stopRequested = state.cancelling || state.job?.cancel_requested === true;
   const start = byId("startBtn");
   const cancel = byId("cancelBtn");
-  const paused = !source.path || source.selectionPending || state.starting || running || !state.connected || settingsPending > 0 || chatWaiting;
+  const paused = companion || !source.path || source.selectionPending || state.starting || running || !state.connected || settingsPending > 0 || chatWaiting;
   start.setAttribute("aria-disabled", String(paused));
+  start.hidden = companion;
+  byId("jobActions").hidden = companion && !running;
   fill(byId("startLabel"), state.starting ? "Starting Dubbing" : running ? "Dubbing in Progress" : "Start Dubbing");
-  if (!running && !cancel.hidden && document.activeElement === cancel) start.focus();
+  if (!running && !cancel.hidden && document.activeElement === cancel) {
+    if (companion) compute.focus();
+    else start.focus();
+  }
   cancel.hidden = !running;
   const jump = byId("sessionJump");
   jump.hidden = !running && byId("outputPanel").hidden;
@@ -157,20 +124,16 @@ function refreshActions() {
           : settingsPending || chatWaiting ? "Waiting for settings for your next run..."
             : source.path ? "Ready when you are." : "Add a source video to start a dub.";
   fill(byId("startHint"), hint);
+  byId("startHint").hidden = companion && !running;
+  byId("actionNotes").hidden = companion && !running && jump.hidden;
 }
 
 byId("sessionJump").addEventListener("click", (event) => {
   byId(event.currentTarget.hash.slice(1)).focus({ preventScroll: true });
 });
-byId("logsToggle").addEventListener("click", (event) => {
-  const panel = byId("logsBox");
-  panel.hidden = !panel.hidden;
-  event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
-});
-
 function configureSource() {
   source.configure({
-    engine: state.settings.tts_engine, provider: state.provider, creditsPerHour: state.creditsPerHour,
+    engine: state.settings.tts_engine, provider: compute.provider, creditsPerHour: state.creditsPerHour,
   });
 }
 
@@ -201,21 +164,9 @@ function saveSettings(patch) {
 }
 
 function backendSetup(data) {
-  const backend = data.backend;
-  const readiness = data.lightning;
-  state.provider = backend === "auto"
-    ? readiness?.ready ? "lightning" : readiness?.detail === "checking" ? "" : "kaggle"
-    : backend === "lightning" || backend === "kaggle" ? backend : "";
-  if ((backend === "auto" || backend === "lightning") && readiness && !readiness.ready && readiness.detail !== "checking") {
-    fill(byId("backendNote"), backend === "auto"
-        ? "Kaggle T4 fallback. Lightning is unavailable."
-      : "Lightning is unavailable. Check the account setup.");
-    byId("backendNote").title = safeText(readiness.detail);
-  } else {
-    fill(byId("backendNote"), state.provider === "lightning" ? "Lightning T4 available"
-      : state.provider === "kaggle" ? "Kaggle T4 provider" : backend === "dry" ? "Dry run mode" : "Checking GPU provider...");
-    byId("backendNote").removeAttribute("title");
-  }
+  compute.update(data);
+  state.features = data.studio_features || {};
+  playback.setStreaming(state.features.inline_streams === true);
   state.creditsPerHour = typeof data.t4_credits_per_hour === "number" ? data.t4_credits_per_hour : undefined;
   configureSource();
 }
@@ -281,13 +232,10 @@ function showJob(job) {
     if (cancelError !== lastCancelError) toast(cancelError, true);
   }
   lastCancelError = cancelError;
-  paintLogs(job, running);
-  const logLink = byId("openLogs");
-  logLink.hidden = !job?.id;
-  if (job?.id) logLink.href = "/api/jobs/" + encodeURIComponent(job.id) + "/logs";
+  logs.update(job, state.features);
   playback.speakers(job);
   if (view === "compare") playback.compare(job);
-  if (view === "history") paintHistory();
+  if (view === "history") runHistory.update(job, state.features.run_history === true);
   tick();
   refreshActions();
 }
@@ -328,37 +276,6 @@ function tick() {
   }
 }
 
-function paintHistory() {
-  const job = state.job;
-  const key = JSON.stringify([job?.id, job?.status, job?.error, job?.cancelled, job?.outputs]);
-  if (key === lastHistory) return;
-  lastHistory = key;
-  const box = byId("historyBody");
-  if (!job?.id) {
-    box.replaceChildren(emptyState("history", "No runs yet", "Start a dub to see the latest run here."));
-    return;
-  }
-  const row = element("article", "history-row");
-  const details = element("div");
-  const title = safeText(job.label || job.id);
-  const takeName = ENGINE_NAME[job.settings?.tts_engine] || "Hindi dub";
-  details.append(element("h3", "", title), element("p", "", takeName + " / " + (job.backend || "GPU") + " / " + timecode(job.seconds)));
-  if (job.error && !job.cancelled) details.append(element("p", "", job.error));
-  const status = element("span", "technical-tag status-tag", job.cancelled ? "Cancelled"
-    : job.status === "done" ? "Complete" : job.status === "failed" ? "Failed" : "Running");
-  status.dataset.state = job.cancelled ? "idle" : job.status === "running" ? "active" : job.status;
-  row.append(details, status);
-  const actions = element("div", "exports");
-  const open = element("button", "button compact", job.status === "done" ? "View in Studio" : "Open live session");
-  open.type = "button";
-  open.addEventListener("click", () => setView("studio"));
-  const logs = link("/api/jobs/" + encodeURIComponent(job.id) + "/logs", "Full log", "external", false);
-  logs.target = "_blank";
-  logs.rel = "noopener";
-  actions.append(open, logs);
-  box.replaceChildren(row, actions);
-}
-
 async function loadState() {
   if (pollRunning) return;
   pollRunning = true;
@@ -387,12 +304,13 @@ async function loadState() {
 }
 
 byId("startBtn").addEventListener("click", async () => {
-  if (byId("startBtn").getAttribute("aria-disabled") === "true") return;
+  const backend = compute.selection;
+  if (backend === "colab" || byId("startBtn").getAttribute("aria-disabled") === "true") return;
   state.starting = true;
   revision++;
   refreshActions();
   try {
-    const result = await post("/api/jobs", { source: source.path, settings: state.settings });
+    const result = await post("/api/jobs", { source: source.path, settings: state.settings, backend });
     revision++;
     showJob(result.job);
     if (view === "studio" && !byId("cancelBtn").hidden) {
@@ -428,36 +346,6 @@ byId("cancelBtn").addEventListener("click", async () => {
     state.cancelling = false;
     refreshActions();
     loadState();
-  }
-});
-
-function copyWithoutClipboard(text) {
-  const field = element("textarea", "sr-only");
-  field.value = text;
-  field.readOnly = true;
-  document.body.append(field);
-  field.focus({ preventScroll: true });
-  field.select();
-  try {
-    return document.execCommand("copy");
-  } finally {
-    field.remove();
-    byId("copyLogs").focus({ preventScroll: true });
-  }
-}
-
-byId("copyLogs").addEventListener("click", async () => {
-  if (!lastLogs) return;
-  try {
-    if (navigator.clipboard?.writeText) {
-      try { await navigator.clipboard.writeText(lastLogs); }
-      catch { if (!copyWithoutClipboard(lastLogs)) throw new Error("Clipboard unavailable"); }
-    } else if (!copyWithoutClipboard(lastLogs)) {
-      throw new Error("Clipboard unavailable");
-    }
-    toast("Logs copied.");
-  } catch {
-    toast("Could not copy logs. Open Full log to copy them.", true);
   }
 });
 

@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#04130D">
+  <meta name="theme-color" content="#06110C">
   <meta name="description" content="Preview, dub, and compare Hindi voice takes in AniDub AI Studio.">
   <title>AniDub AI | Dubbing Studio</title>
   <link rel="icon" href="/static/favicon.svg?v=cinema" type="image/svg+xml">
-  <script src="/static/theme.js?v=polish"></script>
+  <script src="/static/theme.js?v=final-studio"></script>
   <link rel="preload" href="/static/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/studio.css?v=polish">
-  <script type="module" src="/static/studio.js?v=polish"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=final-studio">
+  <script type="module" src="/static/studio.js?v=final-studio"></script>
 </head>
 <body>
   <!-- Lucide icons, ISC license. -->
@@ -70,6 +70,10 @@
           <span id="gpuText" class="mono">GPU Off</span>
         </div>
         <span class="sr-only" id="gpuAnnouncement" role="status"></span>
+        <button class="icon-button terminal-trigger" id="headerLogs" type="button" aria-label="Open Live Logs" aria-describedby="headerLogsStatus" aria-haspopup="dialog" aria-controls="logsDialog" title="Live Logs" data-state="idle">
+          <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span class="terminal-dot" aria-hidden="true"></span>
+        </button>
+        <span class="sr-only" id="headerLogsStatus"></span>
         <button class="icon-button theme-button" id="themeBtn" type="button" aria-label="Switch color theme">
           <svg class="icon sun-icon" aria-hidden="true"><use href="#i-sun"/></svg>
           <svg class="icon moon-icon" aria-hidden="true"><use href="#i-moon"/></svg>
@@ -101,7 +105,10 @@
 
     <main id="workspace" tabindex="-1">
       <section id="view-studio" role="tabpanel" aria-labelledby="tab-studio">
-        <h1 class="sr-only">Dubbing Studio</h1>
+        <header class="studio-heading">
+          <h1>Dubbing Studio</h1>
+          <span class="technical-tag studio-format"><svg class="icon" aria-hidden="true"><use href="#i-audio"/></svg>Hindi output</span>
+        </header>
 
         <div class="studio-grid">
           <div class="panel intake-column">
@@ -175,6 +182,30 @@
                   <span class="engine-face"><span class="engine-symbols"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span class="engine-check"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></span></span><strong>Compare All 3</strong><span>Three takes</span></span>
                 </label>
               </fieldset>
+              <fieldset class="compute-setting" id="computeBackend" aria-describedby="backendNote">
+                <legend class="setting-name">Compute Backend</legend>
+                <div class="language-pills compute-pills">
+                  <label class="language-pill"><input type="radio" name="compute" value="auto" checked><span>Auto</span></label>
+                  <label class="language-pill"><input type="radio" name="compute" value="lightning"><span>Lightning AI</span></label>
+                  <label class="language-pill"><input type="radio" name="compute" value="kaggle"><span>Kaggle</span></label>
+                  <label class="language-pill"><input type="radio" name="compute" value="colab"><span>Google Colab</span></label>
+                </div>
+                <p class="backend-line muted" id="backendNote">Lightning AI first, with Kaggle as a fallback.</p>
+              </fieldset>
+              <section class="colab-panel" id="colabPanel" aria-labelledby="colab-heading" hidden>
+                <div class="section-head monitor-heading"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><h3 id="colab-heading">Colab Companion</h3></div>
+                <p>Dub in Google Colab with the standalone Gradio notebook.</p>
+                <ol>
+                  <li>Download the notebook and upload it to Google Colab.</li>
+                  <li>Choose a T4 GPU, fill in the translation settings, and run all cells.</li>
+                  <li>Open the Gradio link and add your source video.</li>
+                </ol>
+                <div class="exports">
+                  <a class="button download-button" id="colabDownload" download hidden><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download Colab Notebook</a>
+                  <a class="button compact" href="https://colab.research.google.com/" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Open Google Colab</a>
+                </div>
+                <p class="muted" id="colabUnavailable">Checking notebook availability...</p>
+              </section>
               <div class="job-actions" id="jobActions">
                 <button class="button primary" id="startBtn" type="button" aria-disabled="true" aria-describedby="startHint">
                   <span class="start-copy"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="startLabel">Start Dubbing</span></span><svg class="icon start-arrow" aria-hidden="true"><use href="#i-arrow-right"/></svg>
@@ -183,7 +214,7 @@
                   <svg class="icon" aria-hidden="true"><use href="#i-square"/></svg><span id="cancelLabel">Cancel Job</span>
                 </button>
               </div>
-              <div class="action-notes">
+              <div class="action-notes" id="actionNotes">
                 <p class="control-note muted" id="startHint">Add a source video to start a dub.</p>
                 <a class="session-jump" id="sessionJump" href="#progress-heading" hidden><span id="sessionJumpLabel">View Progress</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></a>
               </div>
@@ -206,8 +237,8 @@
                 <svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg>
                 <h2 id="progress-heading" tabindex="-1">Dubbing Pipeline</h2>
                 <span class="technical-tag status-tag" id="sessionTag" data-state="idle" role="status">Standby</span>
-                <button class="log-toggle" type="button" id="logsToggle" aria-expanded="false" aria-controls="logsBox">
-                  <span>Live Logs</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                <button class="log-toggle" type="button" id="logsToggle" aria-haspopup="dialog" aria-controls="logsDialog" hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span>Logs</span>
                 </button>
               </div>
               <ol class="stages" id="steps" aria-label="Dubbing stages" hidden>
@@ -230,17 +261,6 @@
                     <span class="gpu-dot"></span><span id="pipelineGpuText">GPU Off</span>
                   </span>
                 </div>
-              </div>
-              <div class="logs" id="logsBox" hidden>
-                <div class="log-inner">
-                  <div class="log-actions">
-                    <button class="button compact" type="button" id="copyLogs" disabled><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Logs</button>
-                    <a class="button compact" id="openLogs" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Full log</a>
-                    <span class="mono log-count" id="logCount">0 lines</span>
-                  </div>
-                  <pre id="logBody" tabindex="0" aria-label="Job log">Waiting for a job...</pre>
-                </div>
-                <p class="backend-line muted"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span id="backendNote">Checking GPU provider...</span></p>
               </div>
             </section>
 
@@ -296,10 +316,31 @@
         <section class="panel secondary-panel" aria-labelledby="history-heading">
           <div class="section-head monitor-heading view-heading"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><h1 id="history-heading">History</h1></div>
           <div id="historyBody"></div>
+          <button class="button secondary" type="button" id="moreRuns" hidden>Load More Runs</button>
         </section>
       </section>
     </main>
   </div>
+  <dialog class="logs-dialog" id="logsDialog" aria-labelledby="logsTitle">
+    <div class="logs-shell">
+      <span class="sheet-handle" aria-hidden="true"></span>
+      <header class="logs-head">
+        <div class="logs-heading">
+          <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>
+          <h2 id="logsTitle">Live Logs</h2>
+          <span class="technical-tag" id="logCount">0 lines</span>
+          <button class="icon-button" id="closeLogs" type="button" aria-label="Close Live Logs" autofocus><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+        </div>
+        <p id="logsScope" class="muted">No dubbing run selected.</p>
+        <div class="log-actions">
+          <button class="button compact" type="button" id="copyLogs" disabled><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Logs</button>
+          <a class="button compact" id="openLogs" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Full Log</a>
+          <span id="logFeedback" class="log-feedback" role="status"></span>
+        </div>
+      </header>
+      <pre id="logBody" tabindex="0" aria-label="Job log">Waiting for a job...</pre>
+    </div>
+  </dialog>
   <div id="toasts" class="toasts" role="status"></div>
 </body>
 </html>

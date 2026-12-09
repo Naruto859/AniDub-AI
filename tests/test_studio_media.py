@@ -66,6 +66,123 @@ def test_upload_metadata_and_intact_original_range(tmp_path, monkeypatch):
     assert client.get(latest["outputs"][0]["video"]).content == b"dub output"
 
 
+def completed_studio_job(manager):
+    job = jobs.Job("studio-test", "clip.mp4", default_settings())
+    job.status = "done"
+    job.takes = [{"engine": "chatterbox", "video": job.file_url("chatterbox.mp4"),
+                  "audio": job.file_url("chatterbox.wav")},
+                 {"engine": "voxcpm2", "video": job.file_url("voxcpm2.mp4")}]
+    manager.jobs[job.id] = job
+    manager.order.append(job.id)
+    final = manager.work_root / job.id / "final"
+    final.mkdir(parents=True)
+    (final / "chatterbox.mp4").write_bytes(bytes(range(256)) * 8)
+    (final / "voxcpm2.mp4").write_bytes(b"alternate take")
+    (final / "chatterbox.wav").write_bytes(b"audio track")
+    (final / "english.srt").write_bytes(b"subtitles")
+    return job, final
+
+
+def test_studio_stream_supports_full_and_partial_get_and_head(tmp_path, monkeypatch):
+    client, manager = studio_client(tmp_path, monkeypatch)
+    job, final = completed_studio_job(manager)
+    route = "/api/jobs/" + job.id + "/stream"
+    media_bytes = (final / "chatterbox.mp4").read_bytes()
+    whole = client.get(route)
+    assert whole.status_code == 200 and whole.content == media_bytes
+    assert whole.headers["content-type"] == "video/mp4"
+    assert whole.headers["accept-ranges"] == "bytes"
+    assert whole.headers["content-disposition"].startswith("inline")
+    assert whole.headers["content-length"] == "2048"
+    for method in (client.get, client.head):
+        partial = method(route, headers={"Range": "bytes=0-1023"})
+        assert partial.status_code == 206
+        assert partial.headers["content-type"] == "video/mp4"
+        assert partial.headers["accept-ranges"] == "bytes"
+        assert partial.headers["content-range"] == "bytes 0-1023/2048"
+        assert partial.headers["content-length"] == "1024"
+        assert partial.content == (media_bytes[:1024] if method == client.get else b"")
+    suffix = client.get(route + "/voxcpm2.mp4", headers={"Range": "bytes=-4"})
+    assert suffix.status_code == 206 and suffix.content == b"take"
+    outside = client.get(route, headers={"Range": "bytes=4096-"})
+    assert outside.status_code == 416 and outside.headers["content-range"] == "bytes */2048"
+    assert client.get(route + "/chatterbox.wav").headers["content-type"] == "audio/wav"
+    download = client.get(job.takes[0]["video"])
+    assert download.headers["content-disposition"].startswith("attachment")
+    assert download.content == media_bytes
+
+
+def test_studio_stream_restricts_paths_to_real_files_in_final(tmp_path, monkeypatch):
+    client, manager = studio_client(tmp_path, monkeypatch)
+    job, final = completed_studio_job(manager)
+    prefix = "/api/jobs/" + job.id
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"not an output")
+    (final / "link.mp4").symlink_to(outside)
+    for route in ("stream", "file"):
+        for name in ("%2e%2e%2foutside.mp4", "..%5coutside.mp4", "link.mp4", "missing.mp4"):
+            assert client.get(f"{prefix}/{route}/{name}").status_code == 404
+    assert client.get(prefix + "/stream/english.srt").status_code == 404
+    assert client.get("/api/jobs/unknown/stream/chatterbox.mp4").status_code == 404
+    job.status = "running"
+    assert client.get(prefix + "/stream").status_code == 404
+    assert client.head(prefix + "/stream/chatterbox.mp4").status_code == 404
+    job.status = "done"
+    final.rename(final.parent / "moved")
+    final.symlink_to(final.parent / "moved", target_is_directory=True)
+    assert client.get(prefix + "/stream/chatterbox.mp4").status_code == 404
+
+
+@pytest.mark.parametrize(("selection", "ready", "resolved"), [
+    ({}, False, "kaggle"), ({}, True, "lightning"), ({"backend": "auto"}, False, "kaggle"),
+    ({"backend": "lightning"}, False, "lightning"), ({"backend": "kaggle"}, True, "kaggle"),
+    ({"backend": "dry"}, True, "dry"),
+])
+def test_studio_backend_selection(tmp_path, monkeypatch, selection, ready, resolved):
+    client, manager = studio_client(tmp_path, monkeypatch, render=lambda *_: {})
+    monkeypatch.setattr(jobs, "lightning_ready", lambda *a, **k: {"ok": ready, "detail": "fixture"})
+    response = client.post("/api/jobs", json={"source": "clip.mp4", **selection})
+    assert response.status_code == 200
+    assert response.json()["job"]["backend"] == resolved
+    manager._thread.join(timeout=3)
+
+
+def test_colab_companion_is_download_only(tmp_path, monkeypatch):
+    client, manager = studio_client(tmp_path, monkeypatch)
+    route = client.get("/api/state").json()["studio_features"]["colab_notebook_url"]
+    assert route == "/api/colab/notebook"
+    notebook = client.get(route)
+    assert notebook.status_code == 200
+    assert notebook.headers["content-disposition"] == 'attachment; filename="AniDub_AI_Colab.ipynb"'
+    assert notebook.content == web.COLAB_NOTEBOOK.read_bytes()
+    for invalid in ("colab", "other", {"name": "auto"}):
+        assert client.post("/api/jobs", json={"source": "clip.mp4", "backend": invalid}).status_code == 400
+        assert manager.latest() is None
+    monkeypatch.setattr(web, "COLAB_NOTEBOOK", tmp_path / "absent.ipynb")
+    assert client.get(route).status_code == 404
+    assert client.get("/api/state").json()["studio_features"]["colab_notebook_url"] is None
+
+
+def test_studio_history_paginates_and_retains_per_run_logs(tmp_path, monkeypatch):
+    client, manager = studio_client(tmp_path, monkeypatch)
+    older, _ = completed_studio_job(manager)
+    latest = jobs.Job("newer", "newer.mp4", default_settings())
+    manager.jobs[latest.id] = latest
+    manager.order.append(latest.id)
+    for index in range(150):
+        older.add_log(f"line {index}")
+    first = client.get("/api/jobs?limit=1").json()
+    assert [entry["id"] for entry in first["jobs"]] == [latest.id]
+    second = client.get("/api/jobs", params={"offset": first["next_offset"], "limit": 1}).json()
+    assert [entry["id"] for entry in second["jobs"]] == [older.id]
+    assert second["next_offset"] is None and "logs" not in second["jobs"][0]
+    assert second["jobs"][0]["takes"] == older.takes
+    logs = f"/api/jobs/{older.id}/logs"
+    assert len(client.get(logs).text.splitlines()) == 120
+    full = client.get(logs + "?full=true").text.splitlines()
+    assert len(full) == 150 and full[0].endswith("line 0") and full[-1].endswith("line 149")
+
+
 def test_youtube_duration_reads_only_numeric_watch_metadata(monkeypatch):
     class WatchPage:
         status_code = 200

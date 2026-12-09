@@ -124,9 +124,13 @@ class Job:
     def file_url(self, name: str) -> str:
         return "/api/jobs/%s/file/%s" % (self.id, name)
 
-    def as_dict(self) -> Dict[str, Any]:
+    def log_lines(self) -> List[str]:
+        """Copy all retained lines without blocking new log writes during rendering."""
         with self._lock:
-            logs = list(self.logs)
+            return list(self.logs)
+
+    def as_dict(self) -> Dict[str, Any]:
+        logs = self.log_lines()
         watchdog = getattr(self.session, "watchdog", None)
         stop_seconds = watchdog.seconds_left() if watchdog else self.watchdog_seconds_left
         source_name = urlsplit(self.source).hostname if is_url(self.source) else Path(self.source).name
@@ -203,6 +207,13 @@ class JobManager:
 
     def get(self, job_id: str) -> Optional[Job]:
         return self.jobs.get(job_id)
+
+    def recent(self, offset: int, limit: int) -> List[Job]:
+        """Return a newest first snapshot of jobs in the current service session."""
+        with self.lock:
+            end = max(0, len(self.order) - offset)
+            ids = self.order[max(0, end - limit):end]
+            return [self.jobs[job_id] for job_id in reversed(ids)]
 
     def busy(self) -> bool:
         job = self.latest()
