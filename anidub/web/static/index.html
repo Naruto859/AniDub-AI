@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#06110C">
   <meta name="description" content="Preview, dub, and compare Hindi voice takes in AniDub AI Studio.">
   <title>AniDub AI | Dubbing Studio</title>
-  <link rel="icon" href="/static/favicon.svg?v=cinema" type="image/svg+xml">
-  <script src="/static/theme.js?v=final-studio"></script>
+  <link rel="icon" href="/static/favicon.svg?v=studio-finish" type="image/svg+xml">
+  <script src="/static/theme.js?v=studio-finish"></script>
   <link rel="preload" href="/static/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/studio.css?v=final-studio">
-  <script type="module" src="/static/studio.js?v=final-studio"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=studio-finish">
+  <script type="module" src="/static/studio.js?v=studio-finish"></script>
 </head>
 <body>
   <!-- Lucide icons, ISC license. -->
@@ -43,6 +43,7 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Zm0 0L11 13"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="m18 6-12 12M6 6l12 12"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 11v5m0-8h.01"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/><circle cx="9" cy="7" r="4"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
@@ -67,7 +68,10 @@
       <div class="topbar-actions">
         <div class="gpu-pill" id="gpuPill" data-state="off">
           <span class="gpu-dot" aria-hidden="true"></span>
-          <span id="gpuText" class="mono">GPU Off</span>
+          <span class="gpu-text mono" id="gpuText">
+            <span><span id="gpuLabel">GPU Off</span><span class="gpu-model" id="gpuModel" hidden> T4</span></span>
+            <span class="gpu-duration" id="gpuDuration" hidden></span>
+          </span>
         </div>
         <span class="sr-only" id="gpuAnnouncement" role="status"></span>
         <button class="icon-button terminal-trigger" id="headerLogs" type="button" aria-label="Open Live Logs" aria-describedby="headerLogsStatus" aria-haspopup="dialog" aria-controls="logsDialog" title="Live Logs" data-state="idle">
@@ -117,20 +121,23 @@
                 <svg class="icon" aria-hidden="true"><use href="#i-film"/></svg>
                 <h2 id="source-heading">Source Video</h2>
               </div>
-              <button type="button" id="drop" class="drop" aria-describedby="formatHint">
-                <span class="drop-icon"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></span>
-                <span class="drop-label"><strong>Drop a video here</strong><span id="formatHint" class="mono">MP4 / MOV / MKV</span></span>
-                <span class="browse-label">Browse files</span>
-              </button>
-              <input id="fileInput" name="video" type="file" accept="video/*,.mkv,.mov" aria-label="Choose a video file" hidden>
+              <div id="sourcePicker">
+                <button type="button" id="drop" class="drop" aria-describedby="formatHint">
+                  <span class="drop-icon"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg></span>
+                  <span class="drop-label"><strong>Drop a video here</strong><span id="formatHint" class="mono">MP4 / MOV / MKV</span></span>
+                  <span class="browse-label">Browse files</span>
+                </button>
+                <input id="fileInput" name="video" type="file" accept="video/*,.mkv,.mov" aria-label="Choose a video file" hidden>
 
-              <form id="urlForm" class="url-pill" novalidate>
-                <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
-                <label class="sr-only" for="urlInput">Video URL</label>
-                <input id="urlInput" name="video-url" type="url" inputmode="url" placeholder="Paste a video or YouTube URL" autocomplete="off" spellcheck="false" aria-describedby="sourceError">
-                <button class="url-button" type="submit" aria-label="Preview URL"><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-              </form>
-              <p class="inline-error" id="sourceError" role="alert" hidden></p>
+                <form id="urlForm" class="url-pill" novalidate>
+                  <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+                  <label class="sr-only" for="urlInput">Video URL</label>
+                  <input id="urlInput" name="video-url" type="url" inputmode="url" placeholder="Paste a video or YouTube URL" autocomplete="off" spellcheck="false">
+                  <button class="url-button" type="submit" aria-label="Preview URL"><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+                </form>
+                <p class="guidance-note" id="sourceGuidance" hidden></p>
+                <span class="sr-only" id="sourceAnnouncement" role="status"></span>
+              </div>
 
               <section class="preview" id="preview" aria-label="Video preview" hidden>
                 <div class="preview-top">
@@ -207,7 +214,7 @@
                 <p class="muted" id="colabUnavailable">Checking notebook availability...</p>
               </section>
               <div class="job-actions" id="jobActions">
-                <button class="button primary" id="startBtn" type="button" aria-disabled="true" aria-describedby="startHint">
+                <button class="button primary" id="startBtn" type="button" aria-describedby="startHint" data-waiting="true">
                   <span class="start-copy"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span id="startLabel">Start Dubbing</span></span><svg class="icon start-arrow" aria-hidden="true"><use href="#i-arrow-right"/></svg>
                 </button>
                 <button class="button secondary cancel-button" id="cancelBtn" type="button" hidden>
@@ -264,6 +271,30 @@
               </div>
             </section>
 
+            <section class="panel desk-monitor" id="studioMonitor" aria-labelledby="studio-monitor-heading">
+              <div class="section-head monitor-heading">
+                <svg class="icon" aria-hidden="true"><use id="monitorIcon" href="#i-film"/></svg>
+                <h2 id="studio-monitor-heading">Studio Preview</h2>
+                <span class="technical-tag" id="monitorTag">Output</span>
+                <button class="log-toggle" id="monitorLogsButton" type="button" aria-haspopup="dialog" aria-controls="logsDialog" hidden>
+                  <span>Open Logs</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>
+                </button>
+              </div>
+              <div class="monitor-preview" id="monitorPreview">
+                <div class="monitor-frame">
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M10 8l6 4-6 4z"/></svg>
+                  <p id="monitorState">No source selected</p>
+                  <p class="muted" id="monitorHint">Your Hindi render will appear here.</p>
+                </div>
+              </div>
+              <pre class="monitor-console" id="monitorConsole" tabindex="0" aria-label="Recent run logs" hidden></pre>
+              <dl class="monitor-specs">
+                <div><dt>Voice Engine</dt><dd id="monitorEngine">Chatterbox</dd></div>
+                <div><dt>Compute</dt><dd id="monitorCompute">Auto</dd></div>
+                <div><dt>Output Audio</dt><dd>Hindi</dd></div>
+              </dl>
+            </section>
+
             <section class="panel output-panel" id="outputPanel" aria-labelledby="output-heading" hidden>
               <div class="section-head monitor-heading">
                 <svg class="icon" aria-hidden="true"><use href="#i-film"/></svg>
@@ -304,9 +335,13 @@
             <button class="button compact" type="button" data-message="Switch the voice engine to VoxCPM2.">Try VoxCPM2</button>
             <button class="button compact" type="button" data-message="Boost BGM in the Hindi mix.">Boost BGM</button>
           </div>
-          <form class="chat-form" id="chatForm">
-            <label for="chatInput" class="sr-only">Message the settings assistant</label>
-            <input id="chatInput" name="message" type="text" placeholder="Ask about the next dub..." autocomplete="off" required>
+          <form class="chat-form" id="chatForm" novalidate>
+            <p class="guidance-note" id="chatGuidance" hidden></p>
+            <span class="sr-only" id="chatAnnouncement" role="status"></span>
+            <div class="chat-field" id="chatField">
+              <label for="chatInput" class="sr-only">Message the settings assistant</label>
+              <input id="chatInput" name="message" type="text" placeholder="Ask about the next dub..." autocomplete="off" required>
+            </div>
             <button class="button primary send-button" type="submit" id="chatSend" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
           </form>
         </section>
@@ -333,10 +368,12 @@
         </div>
         <p id="logsScope" class="muted">No dubbing run selected.</p>
         <div class="log-actions">
-          <button class="button compact" type="button" id="copyLogs" disabled><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Logs</button>
+          <button class="button compact" type="button" id="copyLogs"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy Logs</button>
           <a class="button compact" id="openLogs" target="_blank" rel="noopener" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Full Log</a>
           <span id="logFeedback" class="log-feedback" role="status"></span>
         </div>
+        <p class="guidance-note" id="logGuidance" hidden></p>
+        <span class="sr-only" id="logAnnouncement" role="status"></span>
       </header>
       <pre id="logBody" tabindex="0" aria-label="Job log">Waiting for a job...</pre>
     </div>

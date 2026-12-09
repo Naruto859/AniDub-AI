@@ -32,15 +32,71 @@ export function timecode(value) {
   return String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
 }
 
-export function toast(message, error = false) {
+function showToast(message, tone) {
   const list = byId("toasts");
   const note = element("div", "toast");
-  note.dataset.error = String(error);
-  note.append(icon(error ? "alert" : "check"), element("span", "", message));
+  const guidance = tone === "guidance";
+  note.dataset.error = String(tone === "error");
+  if (guidance) {
+    note.classList.add("guidance-note");
+    list.querySelector(".guidance-note")?.remove();
+  }
+  note.append(icon(guidance ? "info" : tone === "error" ? "alert" : "check"), element("span", "", message));
   list.append(note);
   while (list.childElementCount > 3) list.firstElementChild.remove();
   setTimeout(() => note.classList.add("leaving"), 3100);
   setTimeout(() => note.remove(), 3350);
+}
+
+export function toast(message, error = false) {
+  showToast(message, error ? "error" : "success");
+}
+
+export function guidanceToast(message) {
+  showToast(message, "guidance");
+}
+
+export function setupGuidance(note, announcement) {
+  const copy = element("span");
+  note.append(icon("info"), copy);
+  let restore;
+
+  function clear() {
+    restore?.();
+    restore = undefined;
+    note.hidden = true;
+    fill(announcement, "");
+  }
+
+  function show(message, target, { surface = target, scope = surface, invalid = false, scrollTarget = surface } = {}) {
+    clear();
+    const previous = target.getAttribute("aria-describedby") || "";
+    target.setAttribute("aria-describedby", [previous, note.id].filter(Boolean).join(" "));
+    if (invalid) target.setAttribute("aria-invalid", "true");
+    fill(copy, message);
+    note.hidden = false;
+    surface.classList.add("is-guided");
+
+    const cleanup = new AbortController();
+    restore = () => {
+      cleanup.abort();
+      if (previous) target.setAttribute("aria-describedby", previous);
+      else target.removeAttribute("aria-describedby");
+      if (invalid) target.removeAttribute("aria-invalid");
+      surface.classList.remove("is-guided");
+    };
+    for (const event of ["pointerdown", "keydown", "input", "change"]) {
+      scope.addEventListener(event, clear, { signal: cleanup.signal });
+    }
+
+    const focused = document.activeElement === target;
+    target.focus({ preventScroll: true });
+    if (focused) fill(announcement, message);
+    const reduced = document.documentElement.dataset.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scrollTarget.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest", inline: "nearest" });
+  }
+
+  return { clear, show };
 }
 
 export async function api(path, options) {
@@ -150,7 +206,8 @@ function numericSetting(key, label, description, field, step, unit, onSave) {
 
   const face = element("div", step ? "fader" : "number-stepper");
   const readout = step ? element("span", "fader-value mono") : null;
-  const error = step ? null : element("p", "inline-error", "Enter a whole number from " + field.min + " to " + field.max + ".");
+  const error = step ? null : element("p", "guidance-note");
+  const numberHint = "Enter a whole number from " + field.min + " to " + field.max + ".";
   const paintValue = () => {
     if (!readout) return;
     const value = control.valueAsNumber;
@@ -162,6 +219,7 @@ function numericSetting(key, label, description, field, step, unit, onSave) {
   };
   const validateNumber = (invalid) => {
     if (!error) return;
+    fill(error.lastElementChild, invalid ? numberHint : "");
     error.hidden = !invalid;
     if (invalid) control.setAttribute("aria-invalid", "true");
     else control.removeAttribute("aria-invalid");
@@ -189,14 +247,16 @@ function numericSetting(key, label, description, field, step, unit, onSave) {
         const prior = control.value;
         if (direction < 0) control.stepDown();
         else control.stepUp();
-        if (control.value !== prior) commit();
+        if (control.value !== prior || !control.validity.valid) commit();
+        else guidanceToast(label + " is already at its " + (direction < 0 ? "minimum." : "maximum."));
       });
       return button;
     };
     face.append(stepButton(-1), control, stepButton(1));
     error.id = control.id + "-error";
     error.hidden = true;
-    error.setAttribute("role", "alert");
+    error.setAttribute("role", "status");
+    error.append(icon("info"), element("span"));
   }
   control.addEventListener("input", () => {
     paintValue();

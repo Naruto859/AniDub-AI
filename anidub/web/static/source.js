@@ -1,4 +1,4 @@
-import { api, byId, fill, mediaUrl, safeText, timecode } from "./controls.js?v=polish";
+import { api, byId, fill, mediaUrl, safeText, setupGuidance, timecode } from "./controls.js?v=studio-finish";
 
 const VIDEO_SUFFIX = /\.(mp4|mov|mkv|webm|m4v|avi|mpeg|mpg|ogv)$/i;
 const ENGINE_MULTIPLIER = { chatterbox: 1.6, voxcpm2: 2.0, omnivoice: 1.45, all: 3.7 };
@@ -18,6 +18,9 @@ export function setupSource(onChange) {
   const input = byId("urlInput");
   const upload = byId("fileInput");
   const drop = byId("drop");
+  const urlForm = byId("urlForm");
+  const picker = byId("sourcePicker");
+  const guidance = setupGuidance(byId("sourceGuidance"), byId("sourceAnnouncement"));
   const video = byId("previewVideo");
   let image;
   const frame = byId("previewFrame");
@@ -27,11 +30,19 @@ export function setupSource(onChange) {
   let provider = "";
   let creditsPerHour;
 
-  function error(message = "") {
-    fill(byId("sourceError"), message);
-    byId("sourceError").hidden = !message;
-    if (message) input.setAttribute("aria-invalid", "true");
-    else input.removeAttribute("aria-invalid");
+  function guideUrl(message, invalid = false) {
+    guidance.show(message, input, { surface: urlForm, scope: picker, invalid });
+  }
+
+  function guideFile(message) {
+    guidance.show(message, drop, { scope: picker });
+  }
+
+  function guideStart() {
+    const raw = input.value.trim();
+    if (!raw) guideFile("Add a video file or paste a URL to start dubbing.");
+    else if (!mediaUrl(raw)) guideUrl("Enter a video URL starting with https:// or http://.", true);
+    else guideUrl("Preview this video URL before starting a dub.");
   }
 
   function estimates() {
@@ -170,16 +181,14 @@ export function setupSource(onChange) {
 
   function selectFile(file) {
     clearTimeout(timer);
+    guidance.clear();
     if (!file.type.startsWith("video/") && !VIDEO_SUFFIX.test(file.name)) {
-      reset();
-      fill(byId("sourceError"), "Choose a video file such as MP4, MOV, or MKV.");
-      byId("sourceError").hidden = false;
+      guideFile("Choose a video file such as MP4, MOV, or MKV.");
       onChange();
       return;
     }
     reset();
     input.value = "";
-    error();
     const entry = { kind: "file", blob: URL.createObjectURL(file), path: "", probing: true, uploading: true };
     current = entry;
     const size = (file.size / (1024 * 1024)).toFixed(1) + " MB";
@@ -241,21 +250,18 @@ export function setupSource(onChange) {
     const raw = input.value.trim();
     const src = mediaUrl(raw);
     if (!src) {
-      reset();
-      error(raw ? "Enter a valid HTTP or HTTPS video link." : "Paste a video URL to preview it.");
-      onChange();
+      guideUrl(raw ? "Enter a video URL starting with https:// or http://." : "Paste a video URL to preview it.", Boolean(raw));
       return;
     }
+    guidance.clear();
     if (current?.url === src) return;
-    reset();
-    error();
     const host = new URL(src).hostname;
     const id = youtubeId(src);
     if (!id && /(^|\.)(youtube\.com|youtu\.be)$/.test(host)) {
-      error("Use a link to one YouTube video, rather than a channel or playlist.");
-      onChange();
+      guideUrl("Use a link to a single YouTube video.", true);
       return;
     }
+    reset();
     const entry = { kind: "url", url: src, path: src, probing: true, meta: host };
     current = entry;
     show(id ? "YouTube video" : "Linked video", "URL preview", host);
@@ -307,10 +313,10 @@ export function setupSource(onChange) {
     drop.dataset.drag = "false";
     if (event.dataTransfer.files[0]) selectFile(event.dataTransfer.files[0]);
   });
-  byId("urlForm").addEventListener("submit", (event) => { event.preventDefault(); selectUrl(); });
+  urlForm.addEventListener("submit", (event) => { event.preventDefault(); selectUrl(); });
   input.addEventListener("input", () => {
     clearTimeout(timer);
-    error();
+    guidance.clear();
     const nextUrl = mediaUrl(input.value.trim());
     if ((current?.kind === "url" && current.url !== nextUrl) || (current?.kind === "file" && nextUrl)) {
       reset();
@@ -322,13 +328,15 @@ export function setupSource(onChange) {
     clearTimeout(timer);
     input.value = "";
     reset();
-    error();
+    guidance.clear();
     drop.focus();
     onChange();
   });
   return {
     get path() { return current?.path || ""; },
     get selectionPending() { return Boolean(current?.uploading || (current?.kind === "url" && current.probing)); },
+    guideStart,
+    clearGuidance: guidance.clear,
     configure(values) {
       ({ engine, provider, creditsPerHour } = values);
       estimates();

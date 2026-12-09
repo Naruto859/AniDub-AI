@@ -1,4 +1,4 @@
-import { element } from "./controls.js?v=polish";
+import { element } from "./controls.js?v=studio-finish";
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 let audioContext;

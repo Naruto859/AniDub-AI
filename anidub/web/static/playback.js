@@ -1,5 +1,5 @@
-import { byId, element, fill, icon, link, outputUrl, toast, ENGINE_NAME } from "./controls.js?v=polish";
-import { attachBuffer, setupSpectrum } from "./spectrum.js?v=polish";
+import { byId, element, fill, icon, link, outputUrl, toast, ENGINE_NAME } from "./controls.js?v=studio-finish";
+import { attachBuffer, setupSpectrum } from "./spectrum.js?v=studio-finish";
 
 export function emptyState(glyph, title, description) {
   const box = element("div", "empty-state");
@@ -228,7 +228,13 @@ export function setupPlayback() {
     appendExports(exports, take, job.subtitles);
     toolbar.append(switcher, exports);
     const playbackNote = element("p", "player-note",
-      original ? "Switch tracks at the same point in the scene." : "Original preview is unavailable for this run.");
+      original ? "Switch tracks at the same point in the scene." : "");
+    if (!original) {
+      playbackNote.id = "originalUnavailable";
+      playbackNote.classList.add("guidance-note");
+      playbackNote.append(icon("info"), element("span", "", "This run has no original preview. You can still play the Hindi render."));
+      originalButton.setAttribute("aria-describedby", playbackNote.id);
+    }
 
     let active = hindi;
     let pending = null;

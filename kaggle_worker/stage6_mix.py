@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from common import (PipelineError, build_dub_batch_cmd, ensure_dirs, file_fingerprint,
+from common import (PipelineError, ascii_safe, build_dub_batch_cmd, ensure_dirs, file_fingerprint,
                     fit_clip_cmd, log, mark_done, mix_cmd, mux_cmd, read_json, require_file,
                     run_cmd, write_json)
 
@@ -40,15 +40,36 @@ MOOD_BY_EXAGGERATION = (
 # --------------------------------------------------------------------------- #
 
 def _load_chatterbox(config: Dict[str, Any], device: str = "cuda"):
+    # perth imports pkg_resources (setuptools) inside perth_net; when that import
+    # fails perth sets PerthImplicitWatermarker = None, and chatterbox's __init__
+    # calls it unconditionally -> TypeError: 'NoneType' object is not callable.
+    # Install a passthrough shim so an optional watermarking dependency can never
+    # take down the voice engine.
+    try:
+        import perth  # type: ignore
+
+        if getattr(perth, "PerthImplicitWatermarker", None) is None:
+            class _PassthroughWatermarker:  # pragma: no cover - trivial shim
+                def apply_watermark(self, wav, *args, **kwargs):
+                    return wav
+
+                def get_watermark(self, *args, **kwargs):
+                    return None
+
+            perth.PerthImplicitWatermarker = _PassthroughWatermarker
+    except Exception as exc:  # noqa: BLE001
+        log("chatterbox: perth shim skipped (%s)" % ascii_safe(str(exc), 120))
     try:
         from chatterbox.mtl_tts import ChatterboxMultilingualTTS  # type: ignore
     except Exception as exc:  # noqa: BLE001
         raise PipelineError("chatterbox unavailable: %s" % str(exc)[:140]) from exc
-    model_id = config.get("tts_model") or "ResembleAI/Chatterbox-Multilingual-hi"
     try:
-        return ChatterboxMultilingualTTS.from_pretrained(model_id, device=device)
-    except TypeError:  # older signature without model_id
+        # ChatterboxMultilingualTTS.from_pretrained(device) takes ONLY the device
+        # and pins its own REPO_ID; passing a repo id first raises
+        # "got multiple values for argument 'device'".
         return ChatterboxMultilingualTTS.from_pretrained(device=device)
+    except TypeError:
+        return ChatterboxMultilingualTTS.from_pretrained(device)
 
 
 def _load_voxcpm2(config: Dict[str, Any], device: str = "cuda"):
@@ -281,9 +302,24 @@ def synthesize_and_mix(workdir: Path, media: Path, lines: Dict[str, Any],
 
     compare = len(engines) > 1
     results: List[Dict[str, Any]] = []
+    failures: List[Dict[str, str]] = []
     for engine in engines:
-        results.append(_mix_one(workdir, media, entries, refs, config, engine,
-                                tag=engine if compare else ""))
+        try:
+            results.append(_mix_one(workdir, media, entries, refs, config, engine,
+                                    tag=engine if compare else ""))
+        except Exception as exc:  # noqa: BLE001
+            # One engine missing a wheel or a model must not destroy the other takes:
+            # a comparison screen with two of three renders is still a comparison, and
+            # a bare crash leaves the operator with nothing to listen to.
+            detail = ascii_safe("%s: %s" % (type(exc).__name__, str(exc)))[:300]
+            log("engine %s could not render (%s)" % (engine, detail), "stage6")
+            failures.append({"engine": engine, "error": detail})
+    if not results:
+        raise PipelineError("every tts engine failed: %s"
+                            % "; ".join("%s: %s" % (f["engine"], f["error"])
+                                        for f in failures))
+    engines = [item["engine"] for item in results]
+    compare = len(engines) > 1
 
     primary = results[0]
     payload: Dict[str, Any] = {

@@ -313,6 +313,37 @@ def clamp_exaggeration(value: Any, default: float = 0.5) -> float:
     return round(max(0.0, min(1.0, num)), 3)
 
 
+def normalize_translation_items(items: Any) -> List[Dict[str, Any]]:
+    """Fill in the optional fields an LLM likes to omit before validation.
+
+    Models drop ``keep_original``/``exaggeration`` surprisingly often. A missing
+    ``keep_original`` is unambiguous - the line was translated, so keep_original
+    is false exactly when a non-empty hindi text exists - and a missing
+    ``exaggeration`` falls back to the neutral default. Rejecting the whole batch
+    over a derivable field wastes a full GPU session.
+    """
+    if not isinstance(items, list):
+        return items  # type: ignore[return-value] - validator reports the shape error
+    normalized: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            normalized.append(item)
+            continue
+        fixed = dict(item)
+        hindi = fixed.get("hindi")
+        hindi_text = hindi.strip() if isinstance(hindi, str) else ""
+        if "keep_original" not in fixed or not isinstance(fixed.get("keep_original"), bool):
+            fixed["keep_original"] = not hindi_text
+        if "hindi" not in fixed or not isinstance(fixed.get("hindi"), str):
+            fixed["hindi"] = "" if fixed.get("keep_original") else str(fixed.get("hindi") or "")
+        if fixed["keep_original"]:
+            fixed["hindi"] = ""
+        if "exaggeration" not in fixed:
+            fixed["exaggeration"] = 0.5
+        normalized.append(fixed)
+    return normalized
+
+
 def looks_like_hindi(text: str) -> bool:
     """True when the string contains Devanagari code points (U+0900-U+097F)."""
     return any("\u0900" <= ch <= "\u097f" for ch in str(text))

@@ -33,6 +33,9 @@ DEFAULTS: Dict[str, str] = {
     "MAX_SEGMENTS": "0",
     "WORK_DIR": "work",
     "OUTPUT_DIR": "outputs",
+    "LIGHTNING_STUDIO": "anidub-studio",
+    "LIGHTNING_TEAMSPACE": "",
+    "LIGHTNING_USER": "",
 }
 
 SECRET_KEYS = ("KAGGLE_KEY", "LLM_API_KEY", "HF_TOKEN", "PYANNOTE_TOKEN")

@@ -15,7 +15,7 @@
     const theme = preferred === "dark" || preferred === "light"
       ? preferred : system.matches ? "light" : "dark";
     root.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#06110C" : "#DCEBE1";
+    document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#06110C" : "#F6F4EE";
     document.dispatchEvent(new Event("studioappearance"));
     const button = document.getElementById("themeBtn");
     if (button) {

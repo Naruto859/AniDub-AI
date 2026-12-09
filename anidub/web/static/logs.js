@@ -1,4 +1,4 @@
-import { byId, element, fill, safeText } from "./controls.js?v=polish";
+import { byId, element, fill, safeText, setupGuidance } from "./controls.js?v=studio-finish";
 
 const active = new Set(["queued", "running"]);
 const logPath = (id) => "/api/jobs/" + encodeURIComponent(id) + "/logs";
@@ -10,6 +10,7 @@ export function setupLogs() {
   const full = byId("openLogs");
   const terminal = byId("headerLogs");
   const pipeline = byId("logsToggle");
+  const guidance = setupGuidance(byId("logGuidance"), byId("logAnnouncement"));
   const cursor = element("span", "log-cursor");
   cursor.setAttribute("aria-hidden", "true");
   let latest;
@@ -53,7 +54,7 @@ export function setupLogs() {
     if (running) body.append(cursor);
     if (follow) body.scrollTop = body.scrollHeight;
     lines = rows;
-    copy.disabled = !rows.length;
+    if (rows.length) guidance.clear();
     fill(byId("logCount"), rows.length + (rows.length === 1 ? " line" : " lines"));
   }
 
@@ -91,6 +92,7 @@ export function setupLogs() {
     const preview = Array.isArray(job?.logs) ? job.logs.map(safeText) : [];
     const changed = id !== renderedId;
     if (changed) {
+      guidance.clear();
       request?.abort();
       request = null;
       fetched = null;
@@ -140,6 +142,7 @@ export function setupLogs() {
   });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    guidance.clear();
     request?.abort();
     request = null;
     if (opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
@@ -161,7 +164,14 @@ export function setupLogs() {
   }
 
   copy.addEventListener("click", async () => {
-    if (!lines.length) return;
+    if (!lines.length) {
+      const job = selection();
+      const message = !job?.id ? "Start a dub to create logs you can copy."
+        : active.has(job.status) ? "You can copy logs once the first line appears."
+          : "There are no log lines to copy for this run.";
+      guidance.show(message, body);
+      return;
+    }
     const text = lines.join("\n");
     try {
       if (navigator.clipboard?.writeText) {

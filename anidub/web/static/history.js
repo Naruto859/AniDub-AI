@@ -1,5 +1,5 @@
-import { api, byId, element, fill, icon, timecode, toast, ENGINE_NAME } from "./controls.js?v=polish";
-import { emptyState, playableTakes } from "./playback.js?v=final-studio";
+import { api, byId, element, fill, icon, timecode, toast, ENGINE_NAME } from "./controls.js?v=studio-finish";
+import { emptyState, playableTakes } from "./playback.js?v=studio-finish";
 
 const providerNames = { lightning: "Lightning AI", kaggle: "Kaggle", dry: "Dry run" };
 const statuses = { queued: "Queued", running: "Running", done: "Complete", failed: "Failed" };

@@ -307,6 +307,8 @@ def cmd_lightning_doctor(cfg: config_mod.Config, args: argparse.Namespace) -> in
         print("user     : %s" % (report.get("username") or "-"))
         print("signup   : %s" % ("complete" if report.get("signup_complete") else "INCOMPLETE"))
         print("teamspace: %s" % (", ".join(report.get("teamspaces") or []) or "none"))
+        print("orgs     : %s" % (", ".join(report.get("orgs") or []) or "none"))
+        print("key type : %s" % (report.get("auth_provider") or "unknown"))
         print("verdict  : %s" % ("ready" if report.get("ok") else report.get("hint", "not ready")))
         if report.get("ok") and args.probe_studio:
             session = lightning.LightningSession(entry["api_key"], studio_name="anidub-probe",
@@ -333,19 +335,43 @@ def _duck_out(cfg: config_mod.Config, args: argparse.Namespace, job_id: str) -> 
         cfg.output_dir() / ("%s_%s.mp4" % (job_id, (args.target or "hi")))
 
 
+def _lightning_env() -> Dict[str, str]:
+    """Read the Lightning account settings straight from .env.
+
+    A service-account key cannot resolve an org-owned teamspace by name (the org
+    directory endpoints answer 403), so the CLI must ship the same teamspace /
+    project-id handles the web job runner already uses instead of relying on the
+    SDK defaults.
+    """
+    try:
+        env_path = Path(__file__).resolve().parent.parent / ".env"
+        return dict(config_mod.load_config(Path(env_path)).values)
+    except Exception:  # noqa: BLE001 - a bad env file must not block the CLI
+        return {}
+
+
 def cmd_dub_lightning(cfg: config_mod.Config, args: argparse.Namespace, job_id: str,
                       job_dir: Path, media: Path, job_config: Dict[str, Any],
                       out_path: Path) -> int:
     keys = _lightning_keys(cfg)
+    env_values = _lightning_env()
     idle_seconds = int(job_config.get("auto_stop_minutes", 2)) * 60
     session = lightning.LightningSession(
-        keys[0]["api_key"], idle_seconds=idle_seconds,
+        keys[0]["api_key"],
+        studio_name=str(env_values.get("LIGHTNING_STUDIO") or "anidub-studio"),
+        user=(env_values.get("LIGHTNING_USER") or "").strip() or None,
+        teamspace=(env_values.get("LIGHTNING_TEAMSPACE") or "").strip() or None,
+        teamspace_id=(env_values.get("LIGHTNING_TEAMSPACE_ID") or "").strip() or None,
+        idle_seconds=idle_seconds,
         heartbeat=lambda message: log("lightning: " + message))
     remote_root = lightning.REMOTE_ROOT
     remote_job = "%s/jobs/%s" % (remote_root, job_id)
     try:
         log("lightning: preparing free-CPU studio (setup only, no GPU credits)")
-        setup = lightning.lightning_setup(session)
+        # keep_open=True keeps the CPU studio alive so the media upload below can
+        # reach it; without it lightning_setup() stops the studio first and every
+        # later run() answers 403 on the stopped cloudspace.
+        setup = lightning.lightning_setup(session, keep_open=True)
         if not setup.get("ok"):
             raise lightning.LightningError("studio setup incomplete: %s" % setup.get("steps"))
 
@@ -357,6 +383,8 @@ def cmd_dub_lightning(cfg: config_mod.Config, args: argparse.Namespace, job_id: 
         local_cfg = job_dir / "job_config.json"
         write_json(local_cfg, job_config_with_media)
         session.upload_file(local_cfg, "%s/job_config.json" % remote_job)
+        if not session.stop():
+            raise lightning.LightningError("could not stop the CPU studio before switching to T4")
 
         log("lightning: waking T4 and running the six stages")
         run = lightning.run_remote_job(session, job_id, str(job_config.get("tts_engine") or "chatterbox"))

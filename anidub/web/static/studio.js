@@ -1,9 +1,9 @@
-import { api, byId, element, fill, icon, post, safeText, settingChange, setupSettings, timecode, toast } from "./controls.js?v=polish";
-import { setupSource } from "./source.js?v=final-studio";
-import { jobTakes, setupPlayback } from "./playback.js?v=final-studio";
-import { setupCompute } from "./compute.js?v=final-studio";
-import { setupLogs } from "./logs.js?v=final-studio";
-import { setupHistory } from "./history.js?v=final-studio";
+import { api, byId, element, fill, guidanceToast, icon, post, safeText, settingChange, setupGuidance, setupSettings, toast, ENGINE_NAME } from "./controls.js?v=studio-finish";
+import { setupSource } from "./source.js?v=studio-finish";
+import { jobTakes, setupPlayback } from "./playback.js?v=studio-finish";
+import { setupCompute } from "./compute.js?v=studio-finish";
+import { setupLogs } from "./logs.js?v=studio-finish";
+import { setupHistory } from "./history.js?v=studio-finish";
 
 const STAGES = [
   ["Music Split", "Separating music and sound effects..."],
@@ -14,6 +14,15 @@ const STAGES = [
   ["Voice Clone", "Cloning character voices and mixing the dub..."],
 ];
 const ACTIVE = new Set(["queued", "running"]);
+const START_DELAY = {
+  starting: "This dub is already being submitted.",
+  running: "A dub is already running. Open View Progress to follow it.",
+  preparing: "Let the source video finish preparing, then start the dub.",
+  connection: "Studio is reconnecting. Try again when the connection returns.",
+  settings: "Wait for your settings to finish saving before starting the dub.",
+  assistant: "Wait for the assistant to finish updating your settings.",
+};
+const COMPUTE_NAMES = { auto: "Auto", lightning: "Lightning AI", kaggle: "Kaggle", colab: "Google Colab", dry: "Dry run" };
 const stageTiles = [...byId("steps").children];
 const nav = [...document.querySelectorAll(".nav-tab")];
 const navList = document.querySelector(".navigation");
@@ -30,7 +39,11 @@ let connectionLost = false;
 let chatWaiting = false;
 let announcedGpu = "";
 let lastCancelError = "";
+let monitorSignature;
 
+const chatInput = byId("chatInput");
+const chatForm = byId("chatForm");
+const chatGuidance = setupGuidance(byId("chatGuidance"), byId("chatAnnouncement"));
 const playback = setupPlayback();
 const logs = setupLogs();
 const runHistory = setupHistory(playback, logs, () => setView("studio"));
@@ -46,6 +59,8 @@ function setView(next, focus = true, animate = false, writeHash = true) {
     playback.pause();
     if (view === "compare") playback.leaveCompare();
     if (view === "history") runHistory.leave();
+    if (view === "chat") chatGuidance.clear();
+    if (view === "studio") source.clearGuidance();
   }
   view = next;
   navList.dataset.slide = String(animate);
@@ -94,14 +109,27 @@ for (const [index, tab] of nav.entries()) {
   });
 }
 
+function startBlock() {
+  if (compute.selection === "colab") return "colab";
+  if (state.starting) return "starting";
+  if (ACTIVE.has(state.job?.status)) return "running";
+  if (source.selectionPending) return "preparing";
+  if (!source.path) return "source";
+  if (!state.connected) return "connection";
+  if (settingsPending) return "settings";
+  if (chatWaiting) return "assistant";
+  return "";
+}
+
 function refreshActions() {
   const running = ACTIVE.has(state.job?.status);
   const companion = compute.selection === "colab";
   const stopRequested = state.cancelling || state.job?.cancel_requested === true;
   const start = byId("startBtn");
   const cancel = byId("cancelBtn");
-  const paused = companion || !source.path || source.selectionPending || state.starting || running || !state.connected || settingsPending > 0 || chatWaiting;
-  start.setAttribute("aria-disabled", String(paused));
+  const block = startBlock();
+  start.dataset.waiting = String(Boolean(block));
+  start.setAttribute("aria-disabled", String(Boolean(block && block !== "source")));
   start.hidden = companion;
   byId("jobActions").hidden = companion && !running;
   fill(byId("startLabel"), state.starting ? "Starting Dubbing" : running ? "Dubbing in Progress" : "Start Dubbing");
@@ -117,20 +145,60 @@ function refreshActions() {
   fill(byId("sessionJumpLabel"), running ? "View Progress" : "View Output");
   cancel.disabled = stopRequested;
   fill(byId("cancelLabel"), stopRequested ? "Cancelling..." : "Cancel Job");
-  const hint = !state.connected ? "Waiting for the studio connection."
-    : stopRequested && running ? "Waiting for the provider to stop this job."
-      : running ? "Cancel Job requests a stop for this run."
-        : source.selectionPending ? "Preparing your source video..."
-          : settingsPending || chatWaiting ? "Waiting for settings for your next run..."
-            : source.path ? "Ready when you are." : "Add a source video to start a dub.";
+  const hint = stopRequested && running ? "Waiting for the provider to stop this job."
+    : running ? "Cancel Job requests a stop for this run."
+      : block === "source" ? "Add a source video to start a dub."
+        : START_DELAY[block] || "Ready when you are.";
   fill(byId("startHint"), hint);
   byId("startHint").hidden = companion && !running;
   byId("actionNotes").hidden = companion && !running && jump.hidden;
+  paintMonitor();
 }
 
 byId("sessionJump").addEventListener("click", (event) => {
   byId(event.currentTarget.hash.slice(1)).focus({ preventScroll: true });
 });
+byId("monitorLogsButton").addEventListener("click", (event) => logs.open(event.currentTarget));
+
+function paintMonitor() {
+  const job = state.job;
+  const rendered = !byId("outputPanel").hidden;
+  const panel = byId("studioMonitor");
+  panel.hidden = rendered;
+  if (rendered) return;
+
+  const hasRun = Boolean(job?.id);
+  const running = ACTIVE.has(job?.status);
+  const engine = hasRun ? job.settings?.tts_engine : state.settings.tts_engine;
+  const backend = hasRun ? job.backend : compute.selection;
+  const consoleView = byId("monitorConsole");
+  const pending = source.selectionPending;
+  const previewState = pending ? "Preparing source" : source.path ? "Source ready" : "No source selected";
+  const lines = hasRun && Array.isArray(job.logs) ? job.logs.slice(-8).map(safeText).filter(Boolean) : [];
+  const logText = lines.join("\n") || (running ? "Waiting for the first log line." : "No log lines were recorded for this run.");
+  const signature = JSON.stringify([hasRun, running, engine, backend, previewState, logText]);
+  if (signature === monitorSignature) return;
+  monitorSignature = signature;
+
+  fill(byId("studio-monitor-heading"), hasRun ? running ? "Live Logs" : "Run Logs" : "Studio Preview");
+  byId("monitorIcon").setAttribute("href", hasRun ? "#i-terminal" : "#i-film");
+  byId("monitorTag").hidden = hasRun;
+  byId("monitorLogsButton").hidden = !hasRun;
+  byId("monitorPreview").hidden = hasRun;
+  consoleView.hidden = !hasRun;
+  if (hasRun) {
+    const follow = consoleView.scrollHeight - consoleView.scrollTop - consoleView.clientHeight < 16;
+    fill(consoleView, logText);
+    if (follow) consoleView.scrollTop = consoleView.scrollHeight;
+  } else {
+    fill(byId("monitorState"), previewState);
+    fill(byId("monitorHint"), pending ? "Checking the video before dubbing." : source.path
+      ? "Start dubbing to see the Hindi render here." : "Your Hindi render will appear here.");
+  }
+  fill(byId("monitorEngine"), ENGINE_NAME[engine] || "Voice engine");
+  fill(byId("monitorCompute"), COMPUTE_NAMES[backend] || "Auto");
+}
+
 function configureSource() {
   source.configure({
     engine: state.settings.tts_engine, provider: compute.provider, creditsPerHour: state.creditsPerHour,
@@ -240,39 +308,68 @@ function showJob(job) {
   refreshActions();
 }
 
+function elapsedLabel(value) {
+  const seconds = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const pad = (part) => String(part).padStart(2, "0");
+  if (hours >= 1000) return "999h+";
+  if (hours) return hours + "h " + pad(minutes % 60) + "m";
+  if (minutes) return minutes + "m " + pad(seconds % 60) + "s";
+  return "0:" + pad(seconds);
+}
+
 function tick() {
   const job = state.job;
   const running = ACTIVE.has(job?.status);
   const sincePoll = Math.max(0, (performance.now() - lastPoll) / 1000);
   const seconds = (Number(job?.seconds) || 0) + (running ? sincePoll : 0);
-  if (running) fill(byId("elapsed"), timecode(seconds));
+  if (running) fill(byId("elapsed"), elapsedLabel(seconds));
   let kind = "off";
   let label = "GPU Off";
+  let detail = "";
+  let pipelineLabel = label;
   const gpu = job?.gpu_state;
   if (gpu === "unconfirmed") {
-    label = "Check GPU";
+    pipelineLabel = label = "Check GPU";
     kind = "unconfirmed";
+  } else if (running && (gpu === "stopping" || job.cancel_requested)) {
+    label = "Stopping";
+    pipelineLabel = "Stopping GPU";
+    kind = "active";
   } else if (running && (gpu === "waking" || gpu === "queued" || (!gpu && job.status === "queued"))) {
-    const early = job.gpu_state_since && job.started_at ? job.gpu_state_since - job.started_at : 0;
-    label = "Waking T4... " + Math.max(0, Math.floor(seconds - early)) + "s";
+    const early = job.gpu_state_since && job.started_at ? Number(job.gpu_state_since) - Number(job.started_at) : 0;
+    label = "Waking";
+    detail = elapsedLabel(seconds - (early || 0));
+    pipelineLabel = "Waking T4";
     kind = "waking";
   } else if ((gpu === "idle" || (!gpu && !running && job?.status === "done")) && job.auto_stop_seconds_left > 0) {
     const remaining = Math.max(0, Math.ceil(job.auto_stop_seconds_left - sincePoll));
-    label = remaining ? "Auto-Stop in " + remaining + "s" : "Stopping GPU...";
+    label = remaining ? "Auto-stop" : "Stopping";
+    detail = remaining ? elapsedLabel(remaining) : "";
+    pipelineLabel = remaining ? "GPU Idle" : "Stopping GPU";
     kind = "idle";
-  } else if (running && (gpu === "active" || gpu === "stopping" || (!gpu && job.backend !== "dry"))) {
-    label = gpu === "stopping" || job.cancel_requested ? "Stopping GPU..." : "GPU Active";
-    kind = "active";
+  } else if (running) {
+    label = "Working";
+    detail = elapsedLabel(seconds);
+    kind = gpu === "active" || (!gpu && job.backend !== "dry") ? "active" : "working";
+    pipelineLabel = kind === "active" ? "GPU Active" : gpu === "preparing" ? "Preparing" : "Working";
   }
   byId("gpuPill").dataset.state = kind;
-  fill(byId("gpuText"), label);
+  fill(byId("gpuLabel"), label);
+  byId("gpuModel").hidden = kind !== "waking";
+  const duration = byId("gpuDuration");
+  duration.hidden = !detail;
+  fill(duration, detail);
   if (running) {
     byId("pipelineGpu").dataset.state = kind;
-    fill(byId("pipelineGpuText"), kind === "waking" ? "Waking T4" : kind === "idle" ? "GPU idle" : label);
+    fill(byId("pipelineGpuText"), pipelineLabel);
   }
-  if (announcedGpu !== kind) {
-    announcedGpu = kind;
-    fill(byId("gpuAnnouncement"), kind === "waking" ? "Waking T4 GPU" : kind === "idle" ? "GPU idle; auto-stop timer is running" : label);
+  const announcement = kind === "waking" ? "Waking T4 GPU" : kind === "idle" && detail
+    ? "GPU idle; auto-stop timer is running" : pipelineLabel;
+  if (announcedGpu !== announcement) {
+    announcedGpu = announcement;
+    fill(byId("gpuAnnouncement"), announcement);
   }
 }
 
@@ -304,8 +401,11 @@ async function loadState() {
 }
 
 byId("startBtn").addEventListener("click", async () => {
+  const block = startBlock();
+  if (block === "colab") return;
+  if (block === "source") return source.guideStart();
+  if (block) return guidanceToast(START_DELAY[block]);
   const backend = compute.selection;
-  if (backend === "colab" || byId("startBtn").getAttribute("aria-disabled") === "true") return;
   state.starting = true;
   revision++;
   refreshActions();
@@ -373,9 +473,10 @@ function paintChatButtons(busy) {
 async function sendChat(text) {
   const message = text.trim();
   if (chatWaiting || !message) return;
+  chatGuidance.clear();
   chatWaiting = true;
   paintChatButtons(true);
-  byId("chatInput").value = "";
+  chatInput.value = "";
   appendMessage(safeText(message) || "Message sent.", "user");
   const thinking = appendMessage("", "assistant");
   thinking.classList.add("thinking");
@@ -419,9 +520,15 @@ async function sendChat(text) {
   }
 }
 
-byId("chatForm").addEventListener("submit", (event) => {
+chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  sendChat(byId("chatInput").value);
+  if (!chatInput.value.trim()) {
+    chatGuidance.show("Enter a message or pick a suggested prompt.", chatInput, {
+      surface: byId("chatField"), scrollTarget: chatForm, invalid: true,
+    });
+    return;
+  }
+  sendChat(chatInput.value);
 });
 byId("suggestions").addEventListener("click", (event) => {
   const message = event.target.closest("button")?.dataset.message;

@@ -550,6 +550,9 @@ def wait_for_job(cfg: Config, owner: str, slug: str, pool: KeyPool,
     """Poll until the kernel reaches a terminal state or the deadline passes."""
     deadline = time.time() + (deadline_seconds if deadline_seconds is not None
                               else cfg.get_int("KAGGLE_TIMEOUT_SECONDS", 43200))
+    queued_since: Optional[float] = None
+    queue_notice_at = 900.0
+    accelerator = (cfg.get("KAGGLE_ACCELERATOR") or "").strip() or "unspecified"
     while time.time() < deadline:
         try:
             status = kernel_status(owner, slug, pool.current())
@@ -562,5 +565,21 @@ def wait_for_job(cfg: Config, owner: str, slug: str, pool: KeyPool,
             return status
         if state in ("error", "cancelacknowledged"):
             raise KaggleError("kernel finished in state %s" % state)
+        # A kernel can sit queued for a day without ever failing, which looks exactly
+        # like a broken pipeline. Say why once the wait stops being normal.
+        if state.startswith("queued"):
+            queued_since = queued_since or time.time()
+            waited = time.time() - queued_since
+            if waited >= queue_notice_at:
+                warn("kernel still queued after %d min (accelerator=%s): Kaggle is either "
+                     "out of free GPU capacity for this machine shape or the account has "
+                     "used its weekly GPU quota, which resets on Saturday 00:00 UTC. A CPU "
+                     "kernel in the same account starting normally confirms it is the GPU "
+                     "queue and not the credentials or the dataset."
+                     % (int(waited // 60), accelerator))
+                queue_notice_at = waited + 900.0
+        else:
+            queued_since = None
+            queue_notice_at = 900.0
         time.sleep(max(15, poll_seconds))
     raise KaggleError("kernel did not finish before the deadline")

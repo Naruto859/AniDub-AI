@@ -203,8 +203,15 @@ def test_heartbeat_keeps_a_long_job_alive():
 
 def test_setup_command_installs_every_engine():
     command = lr.setup_command()
-    for package in ("chatterbox-tts", "voxcpm", "omnivoice", "faster-whisper", "demucs"):
+    for package in ("chatterbox-tts", "voxcpm", "faster-whisper", "demucs"):
         assert package in command
+    # omnivoice is NOT installable beside the other two: it needs transformers 5.3+
+    # (HiggsAudioV2TokenizerModel) while chatterbox/voxcpm import
+    # huggingface_hub.is_offline_mode, which transformers 5 removed. Measured on the
+    # studio, so the setup deliberately leaves it out instead of shipping a command
+    # that always fails.
+    assert "omnivoice" not in command
+    assert "transformers==4.46.3" in command
 
 
 def test_load_keys_reads_env_and_csv(tmp_path):

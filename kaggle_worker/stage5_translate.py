@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from common import (PipelineError, ascii_safe, chunked, clamp_exaggeration, ensure_dirs,
-                    file_fingerprint, log, mark_done, read_json, validate_translation_payload,
-                    write_json)
+                    file_fingerprint, log, mark_done, normalize_translation_items, read_json,
+                    validate_translation_payload, write_json)
 
 SYSTEM_PROMPT = (
     "You are a professional anime dubbing adapter for Hindi audiences. "
@@ -31,8 +31,9 @@ SYSTEM_PROMPT = (
     "noise, song vocals) set keep_original to true and leave hindi empty. "
     "Set exaggeration per segment: 0.3 calm narration, 0.5 normal conversation, 0.85 for "
     "shouting, rage, battle cries or dramatic reveals. "
-    "Reply with a JSON object of the form {\"lines\": [...]} where every input id appears "
-    "exactly once."
+    'Reply with a JSON object of the form {"lines": [...]} where every input id appears '
+    'exactly once and every object contains exactly these keys: "id", "hindi", '
+    '"keep_original", "exaggeration".'
 )
 
 
@@ -180,6 +181,7 @@ def translate(workdir: Path, asr: Dict[str, Any], config: Dict[str, Any],
         content = extract_content(body, api_mode)
 
         items = parse_response(content)
+        items = normalize_translation_items(items)
         ids = [int(seg["id"]) for seg in batch]
         ok, errors = validate_translation_payload(items, ids)
         if not ok:

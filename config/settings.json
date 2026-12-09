@@ -3,6 +3,8 @@
  "bgm_duck_db": -18.0,
  "cfg_weight": 0.75,
  "exaggeration": 0.5,
+ "max_segments": 0,
+ "source_lang": "ja",
  "speed_max": 1.4,
- "tts_engine": "chatterbox"
+ "tts_engine": "all"
 }

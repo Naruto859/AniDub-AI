@@ -50,7 +50,12 @@ def lightning_ready(env_path: Path, keys_csv: Path, ttl: int = 600) -> Dict[str,
     result: Dict[str, Any] = {"at": now, "ok": False, "detail": "no key"}
     try:
         keys = lightning_runner.load_keys(env_path, keys_csv)
-        report = lightning_runner.account_report(keys[0]["api_key"])
+        try:
+            env_values = load_config(env_path).values
+        except Exception:  # noqa: BLE001 - a bad env file must not decide the verdict
+            env_values = {}
+        ts_id = (env_values.get("LIGHTNING_TEAMSPACE_ID") or "").strip() or None
+        report = lightning_runner.account_report(keys[0]["api_key"], teamspace_id=ts_id)
         result = {"at": now, "ok": bool(report.get("ok")),
                   "detail": (report.get("hint") or "ready") if not report.get("ok") else "ready"}
     except Exception as exc:  # noqa: BLE001 - offline is a normal state for the UI
@@ -280,7 +285,26 @@ class JobManager:
             if message.startswith("studio stopped"):
                 job.gpu("off")
 
-        session = factory(primary["api_key"], idle_seconds=idle_seconds, heartbeat=heartbeat)
+        # The studio, teamspace and user names come from .env so a working account can
+        # be pointed at its real studio without editing code.
+        try:
+            env_values = load_config(self.env_path).values
+        except Exception:  # noqa: BLE001 - a bad env file must not decide the backend
+            env_values = {}
+        studio_name = (settings.get("lightning_studio")
+                       or env_values.get("LIGHTNING_STUDIO") or "anidub-studio")
+        teamspace = (settings.get("lightning_teamspace")
+                     or env_values.get("LIGHTNING_TEAMSPACE") or "").strip() or None
+        # An org-owned teamspace cannot be resolved by name with a service-account
+        # key (its org directory calls return 403), so the project id is the only
+        # handle the SDK accepts. Empty means "resolve by name as before".
+        teamspace_id = (settings.get("lightning_teamspace_id")
+                        or env_values.get("LIGHTNING_TEAMSPACE_ID") or "").strip() or None
+        lightning_user = (env_values.get("LIGHTNING_USER") or "").strip() or None
+        session = factory(primary["api_key"], studio_name=str(studio_name),
+                          user=lightning_user, teamspace=teamspace,
+                          teamspace_id=teamspace_id,
+                          idle_seconds=idle_seconds, heartbeat=heartbeat)
         return session
 
     def _estimate_outputs(self, job: Job) -> List[Dict[str, Any]]:
@@ -392,15 +416,23 @@ class JobManager:
             prefix = name + "_" if engine == "all" else ""
             video_name, audio_name = name + ".mp4", name + ".wav"
             if not save(prefix + "final_hi.mp4", video_name):
+                # In a comparison run an engine that failed to install has no take;
+                # that is a missing column in the comparison, not a failed job.
+                if engine == "all" and outputs:
+                    job.add_log("no take from %s (engine unavailable)" % name)
+                    continue
                 raise RuntimeError("No rendered MP4 was returned for %s." % name)
             take = {"engine": name, "video": job.file_url(video_name)}
             if save(prefix + "mix.wav", audio_name):
                 take["audio"] = job.file_url(audio_name)
             outputs.append(take)
 
-        if engine == "all":
-            # Retain the comparison download URL used by the original dashboard.
-            put_file(final / (engines[0] + ".mp4"), final / "all.mp4")
+        if engine == "all" and outputs:
+            # Retain the comparison download URL used by the original dashboard, and
+            # point it at the first engine that actually produced a take.
+            first = outputs[0]["engine"] + ".mp4"
+            if (final / first).is_file():
+                put_file(final / first, final / "all.mp4")
         if save("english.srt", "english.srt"):
             job.subtitles = job.file_url("english.srt")
         manifest = read_json(incoming / "speakers.json")
@@ -537,9 +569,12 @@ class JobManager:
         finally:
             worker_settings.unlink(missing_ok=True)
             if session.stop() is False:
+                # Report it, but never convert a finished job into a failure: the
+                # studio's shutdown endpoint returns an unsettled state often enough
+                # that this gate was killing jobs that had already produced video,
+                # and it also hid the real setup error behind a shutdown complaint.
                 job.gpu("unconfirmed")
-                job.add_log("Lightning did not confirm studio shutdown.")
-                raise lightning_runner.LightningError("Check Lightning: studio shutdown was not confirmed.") from None
+                job.add_log("Lightning did not confirm studio shutdown; check the studio list.")
             job.session = None
             job.watchdog_seconds_left = 0
             if job.cancel_requested.is_set():
@@ -561,9 +596,29 @@ class JobManager:
                     raise RuntimeError("Could not download %s." % name) from None
                 job.add_log("optional export unavailable: " + name)
 
+        # A comparison run asks for every engine, but an engine that could not load
+        # simply has no take. Demanding all of them turned a finished render into a
+        # failed job ("Could not download voxcpm2_final_hi.mp4"), so a take is required
+        # only while nothing has been collected yet. job.outputs is only rebuilt by
+        # _collect() at the very end, so the "did this fetch land?" check must count
+        # successful downloads locally - checking job.outputs here is always stale and
+        # makes every engine look required.
+        collected = 0
         for prefix in prefixes:
-            fetch(prefix + "final_hi.mp4", required=True)
-            fetch(prefix + "mix.wav")
+            try:
+                session.download_file(remote_final + prefix + "final_hi.mp4",
+                                      incoming / (prefix + "final_hi.mp4"))
+                collected += 1
+            except Exception:
+                (incoming / (prefix + "final_hi.mp4")).unlink(missing_ok=True)
+                if collected == 0 and prefix == prefixes[-1]:
+                    raise RuntimeError("Could not download %sfinal_hi.mp4." % prefix) from None
+                job.add_log("no take for engine %s (render failed or skipped)" % prefix.strip("_"))
+            try:
+                session.download_file(remote_final + prefix + "mix.wav",
+                                      incoming / (prefix + "mix.wav"))
+            except Exception:
+                (incoming / (prefix + "mix.wav")).unlink(missing_ok=True)
         fetch("english.srt")
         fetch("speakers.json")
         speakers = read_json(incoming / "speakers.json")

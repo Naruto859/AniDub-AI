@@ -312,7 +312,9 @@ def test_lightning_keeps_t4_open_until_artifacts_are_downloaded(tmp_path, monkey
     studio = Studio()
 
     def session_factory(secret, **kwargs):
-        return lightning_runner.LightningSession(secret, studio_factory=lambda *a: studio,
+        # kwargs now carries teamspace_id, so the fake studio factory has to
+        # swallow keywords exactly like the real one does.
+        return lightning_runner.LightningSession(secret, studio_factory=lambda *a, **k: studio,
                                                  machine_factory=lambda kind: kind, **kwargs)
 
     store = SettingsStore(tmp_path / "settings.json")

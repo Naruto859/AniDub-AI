@@ -1,4 +1,4 @@
-import { byId, fill } from "./controls.js?v=polish";
+import { byId, fill } from "./controls.js?v=studio-finish";
 
 const preferenceKey = "anidub-compute-backend";
 const notebookPath = "/api/colab/notebook";
