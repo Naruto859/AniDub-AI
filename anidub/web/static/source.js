@@ -1,4 +1,4 @@
-import { api, byId, fill, mediaUrl, safeText, timecode } from "./controls.js?v=cinema";
+import { api, byId, fill, mediaUrl, safeText, timecode } from "./controls.js?v=polish";
 
 const VIDEO_SUFFIX = /\.(mp4|mov|mkv|webm|m4v|avi|mpeg|mpg|ogv)$/i;
 const ENGINE_MULTIPLIER = { chatterbox: 1.6, voxcpm2: 2.0, omnivoice: 1.45, all: 3.7 };

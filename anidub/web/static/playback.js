@@ -1,5 +1,5 @@
-import { byId, element, fill, icon, link, outputUrl, toast, ENGINE_NAME } from "./controls.js?v=cinema";
-import { attachBuffer, setupSpectrum } from "./spectrum.js?v=cinema";
+import { byId, element, fill, icon, link, outputUrl, toast, ENGINE_NAME } from "./controls.js?v=polish";
+import { attachBuffer, setupSpectrum } from "./spectrum.js?v=polish";
 
 export function emptyState(glyph, title, description) {
   const box = element("div", "empty-state");
@@ -67,10 +67,15 @@ async function addCaptions(video, url, signal) {
 function appendExports(box, take, subtitles) {
   const src = outputUrl(take?.video);
   const srt = outputUrl(take?.subtitles || subtitles);
-  if (src) box.append(link(src, "MP4"));
+  if (src) {
+    const download = link(src, "Download MP4");
+    download.classList.add("download-button");
+    box.append(download);
+  }
   if (srt) {
-    const download = link(srt, "SRT");
-    download.setAttribute("aria-label", "Download English subtitles (SRT)");
+    const download = link(srt, "Download SRT");
+    download.classList.add("download-button");
+    download.setAttribute("aria-label", "Download SRT (English subtitles)");
     download.title = "Download English subtitles";
     box.append(download);
   }
@@ -88,7 +93,6 @@ export function jobTakes(job) {
 }
 
 export function setupPlayback() {
-  const emptyMonitor = byId("resultBody").firstElementChild;
   let renderingKey;
   let speakerKey;
   let compareKey;
@@ -118,25 +122,18 @@ export function setupPlayback() {
     const take = takes.find((item) => outputUrl(item.video));
     const originalSrc = outputUrl(job?.original_video);
     const key = JSON.stringify([job?.id, job?.status, originalSrc, takes, job?.subtitles]);
-    if (key === renderingKey) return;
+    const panel = byId("outputPanel");
+    if (key === renderingKey) return !panel.hidden;
     renderingKey = key;
     const box = byId("resultBody");
-    const tag = byId("outputTag");
     box.querySelectorAll("video").forEach((video) => video.pause());
     outputSpectrum?.destroy();
     outputCaptions?.abort();
     if (job?.status !== "done" || !take) {
-      const working = ["queued", "running"].includes(job?.status);
-      tag.dataset.state = working ? "active" : "idle";
-      fill(tag, working ? "Rendering" : "Standby");
-      fill(emptyMonitor.querySelector(".monitor-state"), working ? "RENDERING" : "STANDBY");
-      fill(emptyMonitor.querySelector("#emptyOutputCopy"),
-        working ? "Your dub will appear when this session finishes." : "Your dub and downloads will appear here.");
-      box.replaceChildren(emptyMonitor);
-      return;
+      panel.hidden = true;
+      box.replaceChildren();
+      return false;
     }
-    tag.dataset.state = "done";
-    fill(tag, "Ready");
     const frame = element("div", "player-frame");
     const hindi = makeVideo(take.video, "Hindi dubbed video");
     frame.append(hindi);
@@ -223,6 +220,8 @@ export function setupPlayback() {
     original?.addEventListener("error", () => playerError(original));
     hindi.addEventListener("error", () => playerError(hindi));
     box.replaceChildren(frame, outputSpectrum.root, toolbar, playbackNote);
+    panel.hidden = false;
+    return true;
   }
 
   function speakers(job) {

@@ -94,6 +94,7 @@ const FIELDS = [
   ["auto_stop_minutes", "Auto-Stop Timer", "Stops Lightning after this much idle time.", 1, " min"],
 ];
 const LANGUAGES = { auto: "Auto detect", ja: "Japanese", zh: "Chinese", en: "English" };
+const LANGUAGE_PILLS = { auto: "Auto", ja: "JA", zh: "ZH", en: "EN" };
 const LABELS = { tts_engine: "Voice Engine", ...Object.fromEntries(FIELDS.map(([key, label]) => [key, label])) };
 
 export function settingChange(key, before, after) {
@@ -101,6 +102,118 @@ export function settingChange(key, before, after) {
   const from = before === undefined ? "Previous" : Object.hasOwn(names, before) ? names[before] : before;
   const to = Object.hasOwn(names, after) ? names[after] : after;
   return (Object.hasOwn(LABELS, key) ? LABELS[key] : key) + ": " + from + " -> " + to;
+}
+
+function languageSetting(key, label, description, field, onSave) {
+  const row = element("fieldset", "setting language-setting");
+  row.id = "setting-" + key;
+  const help = element("p", "", description);
+  help.id = row.id + "-help";
+  row.setAttribute("aria-describedby", help.id);
+  const group = element("div", "language-pills");
+  const radios = [];
+  for (const [value, shortLabel] of Object.entries(LANGUAGE_PILLS)) {
+    if (!field.choices?.includes(value)) continue;
+    const pill = element("label", "language-pill");
+    const radio = element("input");
+    radio.type = "radio";
+    radio.name = key;
+    radio.value = value;
+    radio.setAttribute("aria-label", value === "auto" ? LANGUAGES[value] : shortLabel + " - " + LANGUAGES[value]);
+    radio.addEventListener("change", () => { if (radio.checked) onSave({ [key]: value }); });
+    radios.push(radio);
+    pill.append(radio, element("span", "", shortLabel));
+    group.append(pill);
+  }
+  row.append(element("legend", "setting-name", label), group, help);
+  return { row, paint: (value) => { for (const radio of radios) radio.checked = radio.value === value; } };
+}
+
+function numericSetting(key, label, description, field, step, unit, onSave) {
+  const row = element("div", "setting");
+  const labelRow = element("div", "setting-label");
+  const name = element("label", "setting-name", label);
+  const help = element("p", "", description);
+  const control = element("input");
+  control.id = "setting-" + key;
+  control.name = key;
+  control.type = step ? "range" : "number";
+  control.min = field.min;
+  control.max = field.max;
+  control.step = step || 1;
+  control.inputMode = step ? "decimal" : "numeric";
+  control.required = true;
+  name.htmlFor = control.id;
+  help.id = control.id + "-help";
+  control.setAttribute("aria-describedby", help.id);
+  labelRow.append(name);
+
+  const face = element("div", step ? "fader" : "number-stepper");
+  const readout = step ? element("span", "fader-value mono") : null;
+  const error = step ? null : element("p", "inline-error", "Enter a whole number from " + field.min + " to " + field.max + ".");
+  const paintValue = () => {
+    if (!readout) return;
+    const value = control.valueAsNumber;
+    const fraction = (value - Number(control.min)) / (Number(control.max) - Number(control.min));
+    const text = value + (unit || "");
+    face.style.setProperty("--fader-fill", Number.isFinite(fraction) ? fraction : 0);
+    fill(readout, text);
+    if (unit) control.setAttribute("aria-valuetext", text);
+  };
+  const validateNumber = (invalid) => {
+    if (!error) return;
+    error.hidden = !invalid;
+    if (invalid) control.setAttribute("aria-invalid", "true");
+    else control.removeAttribute("aria-invalid");
+    control.setAttribute("aria-describedby", invalid ? help.id + " " + error.id : help.id);
+  };
+  const commit = () => {
+    const valid = control.validity.valid;
+    validateNumber(!valid);
+    if (valid) onSave({ [key]: control.valueAsNumber });
+  };
+
+  if (readout) {
+    readout.setAttribute("aria-hidden", "true");
+    labelRow.append(readout);
+    const rail = element("span", "fader-rail");
+    rail.setAttribute("aria-hidden", "true");
+    face.append(rail, control);
+  } else {
+    const stepButton = (direction) => {
+      const button = element("button", "number-step-button");
+      button.type = "button";
+      button.setAttribute("aria-label", (direction < 0 ? "Decrease " : "Increase ") + label.toLowerCase());
+      button.append(icon(direction < 0 ? "minus" : "plus"));
+      button.addEventListener("click", () => {
+        const prior = control.value;
+        if (direction < 0) control.stepDown();
+        else control.stepUp();
+        if (control.value !== prior) commit();
+      });
+      return button;
+    };
+    face.append(stepButton(-1), control, stepButton(1));
+    error.id = control.id + "-error";
+    error.hidden = true;
+    error.setAttribute("role", "alert");
+  }
+  control.addEventListener("input", () => {
+    paintValue();
+    if (control.validity.valid) validateNumber(false);
+  });
+  control.addEventListener("change", commit);
+  row.append(labelRow, face, help);
+  if (error) row.append(error);
+  return {
+    row,
+    paint(value, force) {
+      if (!force && (document.activeElement === control || control.hasAttribute("aria-invalid"))) return;
+      control.value = value;
+      paintValue();
+      validateNumber(false);
+    },
+  };
 }
 
 export function setupSettings(onSave) {
@@ -119,50 +232,10 @@ export function setupSettings(onSave) {
     for (const [key, label, description, step, unit] of FIELDS) {
       const field = schema[key];
       if (!field) continue;
-      const row = element("div", "setting");
-      const labelRow = element("div", "setting-label");
-      const name = element("label", "", label);
-      const help = element("p", "", description);
-      const control = element(field.kind === "choice" ? "select" : "input");
-      control.id = "setting-" + key;
-      control.name = key;
-      name.htmlFor = control.id;
-      help.id = control.id + "-help";
-      control.setAttribute("aria-describedby", help.id);
-      labelRow.append(name);
-      if (field.kind === "choice") {
-        for (const value of field.choices || []) {
-          const option = element("option", "", LANGUAGES[value] || value);
-          option.value = value;
-          control.append(option);
-        }
-      } else {
-        control.type = step ? "range" : "number";
-        control.min = field.min;
-        control.max = field.max;
-        control.step = step || 1;
-        control.inputMode = step ? "decimal" : "numeric";
-        control.required = true;
-      }
-      const valueLabel = step ? element("output", "mono") : null;
-      if (valueLabel) {
-        valueLabel.htmlFor = control.id;
-        labelRow.append(valueLabel);
-      }
-      const paintValue = () => {
-        if (valueLabel) fill(valueLabel, Number(control.value) + (unit || ""));
-      };
-      control.addEventListener("input", paintValue);
-      control.addEventListener("change", () => {
-        if (!control.checkValidity()) {
-          control.reportValidity();
-          return;
-        }
-        onSave({ [key]: field.kind === "choice" ? control.value : Number(control.value) });
-      });
-      controls.set(key, { control, paintValue });
-      row.append(labelRow, control, help);
-      body.append(row);
+      const setting = key === "source_lang" ? languageSetting(key, label, description, field, onSave)
+        : numericSetting(key, label, description, field, step, unit, onSave);
+      controls.set(key, setting.paint);
+      body.append(setting.row);
     }
   }
 
@@ -170,12 +243,7 @@ export function setupSettings(onSave) {
     build,
     paint(settings, force = false) {
       for (const radio of engineRadios) radio.checked = radio.value === settings.tts_engine;
-      for (const [key, { control, paintValue }] of controls) {
-        if ((force || document.activeElement !== control) && settings[key] !== undefined) {
-          control.value = settings[key];
-          paintValue();
-        }
-      }
+      for (const [key, paintValue] of controls) if (settings[key] !== undefined) paintValue(settings[key], force);
       fill(byId("idleSetting"), (settings.auto_stop_minutes || 2) + " min idle stop");
     },
   };

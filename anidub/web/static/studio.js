@@ -1,6 +1,6 @@
-import { api, byId, element, fill, icon, link, post, safeText, settingChange, setupSettings, timecode, toast, ENGINE_NAME } from "./controls.js?v=cinema";
-import { setupSource } from "./source.js?v=cinema";
-import { emptyState, jobTakes, setupPlayback } from "./playback.js?v=cinema";
+import { api, byId, element, fill, icon, link, post, safeText, settingChange, setupSettings, timecode, toast, ENGINE_NAME } from "./controls.js?v=polish";
+import { setupSource } from "./source.js?v=polish";
+import { emptyState, jobTakes, setupPlayback } from "./playback.js?v=polish";
 
 const STAGES = [
   ["Music Split", "Separating music and sound effects..."],
@@ -110,7 +110,7 @@ function paintLogs(job, running) {
     if (lines.length) {
       const batch = document.createDocumentFragment();
       for (let index = overlap; index < lines.length; index++) {
-        const fresh = running && index >= lines.length - 4 && byId("logsBox").open;
+        const fresh = running && index >= lines.length - 4 && !byId("logsBox").hidden;
         const line = element("span", fresh ? "log-line fresh" : "log-line", lines[index]);
         line.append("\n");
         batch.append(line);
@@ -143,7 +143,11 @@ function refreshActions() {
   fill(byId("startLabel"), state.starting ? "Starting Dubbing" : running ? "Dubbing in Progress" : "Start Dubbing");
   if (!running && !cancel.hidden && document.activeElement === cancel) start.focus();
   cancel.hidden = !running;
-  byId("sessionJump").hidden = !running;
+  const jump = byId("sessionJump");
+  jump.hidden = !running && byId("outputPanel").hidden;
+  const destination = running ? "#progress-heading" : "#output-heading";
+  if (jump.getAttribute("href") !== destination) jump.setAttribute("href", destination);
+  fill(byId("sessionJumpLabel"), running ? "View Progress" : "View Output");
   cancel.disabled = stopRequested;
   fill(byId("cancelLabel"), stopRequested ? "Cancelling..." : "Cancel Job");
   const hint = !state.connected ? "Waiting for the studio connection."
@@ -155,7 +159,14 @@ function refreshActions() {
   fill(byId("startHint"), hint);
 }
 
-byId("sessionJump").addEventListener("click", () => byId("progress-heading").focus({ preventScroll: true }));
+byId("sessionJump").addEventListener("click", (event) => {
+  byId(event.currentTarget.hash.slice(1)).focus({ preventScroll: true });
+});
+byId("logsToggle").addEventListener("click", (event) => {
+  const panel = byId("logsBox");
+  panel.hidden = !panel.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+});
 
 function configureSource() {
   source.configure({
@@ -219,7 +230,11 @@ function showJob(job) {
   const rawIndex = Number(job?.stage_index) || 0;
   const preparing = running && ["queued", "preparing", "waking"].includes(job.gpu_state);
   const kind = running ? "active" : done ? "done" : failed && !cancelled ? "failed" : "idle";
+  const rendered = playback.output(job);
   byId("progressPanel").dataset.running = String(running);
+  byId("steps").hidden = !(running || done || (failed && !cancelled));
+  byId("activity").hidden = !(running || failed || (done && !rendered));
+  byId("activityTelemetry").hidden = !running;
   byId("brandMark").dataset.running = String(running);
   byId("sessionTag").dataset.state = kind;
   fill(byId("sessionTag"), running ? job.cancel_requested ? "Stopping" : "Running"
@@ -250,7 +265,7 @@ function showJob(job) {
   const provider = job?.backend === "lightning" ? "Lightning T4" : job?.backend === "kaggle" ? "Kaggle T4"
     : job?.backend === "dry" ? "Dry run" : "GPU provider";
   const summary = failed && !cancelled ? job.error || "Open Live logs for details."
-    : done ? provider + " / " + jobTakes(job).length + " finished"
+    : done ? jobTakes(job).length + " takes finished. No playable MP4 is available."
       : cancelled ? "This run was stopped."
         : running ? provider + (preparing ? " / Preparing" : " / Stage " + (rawIndex + 1) + " of 6")
           : "Start a dub to see each stage here.";
@@ -270,7 +285,6 @@ function showJob(job) {
   const logLink = byId("openLogs");
   logLink.hidden = !job?.id;
   if (job?.id) logLink.href = "/api/jobs/" + encodeURIComponent(job.id) + "/logs";
-  playback.output(job);
   playback.speakers(job);
   if (view === "compare") playback.compare(job);
   if (view === "history") paintHistory();
@@ -283,8 +297,7 @@ function tick() {
   const running = ACTIVE.has(job?.status);
   const sincePoll = Math.max(0, (performance.now() - lastPoll) / 1000);
   const seconds = (Number(job?.seconds) || 0) + (running ? sincePoll : 0);
-  byId("elapsed").hidden = !job?.id;
-  if (job?.id) fill(byId("elapsed"), timecode(seconds));
+  if (running) fill(byId("elapsed"), timecode(seconds));
   let kind = "off";
   let label = "GPU Off";
   const gpu = job?.gpu_state;
@@ -305,6 +318,10 @@ function tick() {
   }
   byId("gpuPill").dataset.state = kind;
   fill(byId("gpuText"), label);
+  if (running) {
+    byId("pipelineGpu").dataset.state = kind;
+    fill(byId("pipelineGpuText"), kind === "waking" ? "Waking T4" : kind === "idle" ? "GPU idle" : label);
+  }
   if (announcedGpu !== kind) {
     announcedGpu = kind;
     fill(byId("gpuAnnouncement"), kind === "waking" ? "Waking T4 GPU" : kind === "idle" ? "GPU idle; auto-stop timer is running" : label);
