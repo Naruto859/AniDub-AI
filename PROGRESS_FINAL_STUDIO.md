@@ -9,6 +9,7 @@ Baseline: `1e62377`. Preserve the local settings edit and the working Studio fra
 - [x] Add streamed playback to Studio, Compare, and History.
 - [x] Refine the two crimson beams, light palette, and mobile clearance.
 - [x] Verify with pytest, HTTP checks, and Playwright in both themes and viewport sizes.
+- [x] Commit the implementation (`1d9e856`) and record the results in `STATUS_REPORT.md`.
 - [ ] Restart and verify the service when it can restart without losing an active run.
 
 ## Resume notes
