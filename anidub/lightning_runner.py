@@ -714,6 +714,13 @@ def setup_command(packages: Optional[List[str]] = None,
         # that accepts numpy 1.26.
         "%s -m pip install -q --no-deps 'pyarrow==14.0.2' "
         "|| echo ANIDUB_PYARROW_FAILED" % REMOTE_PY,
+        # triton compiles a small CUDA helper with -lcuda, and the image ships only
+        # libcuda.so.1 (the versioned runtime). Without the unversioned symlink the
+        # compile fails and every torch.compile path dies inside voxcpm.
+        "sudo -n ln -sf /usr/lib/x86_64-linux-gnu/libcuda.so.1 "
+        "/usr/lib/x86_64-linux-gnu/libcuda.so 2>/dev/null "
+        "|| ln -sf /usr/lib/x86_64-linux-gnu/libcuda.so.1 "
+        "/usr/lib/x86_64-linux-gnu/libcuda.so 2>/dev/null || true",
     ]
     # Optional engines are best-effort: one missing wheel must not kill the job.
     soft = ("%s -m pip install -q --no-deps %s || echo ANIDUB_OPTIONAL_INSTALL_FAILED"
@@ -758,7 +765,10 @@ def verify_command(checks: Optional[List[tuple]] = None) -> str:
 
 def run_command(job_id: str, engine: str) -> str:
     location = REMOTE_JOBS + "/" + job_id
-    return ("cd %s && ANIDUB_WORKDIR=%s %s -u run_pipeline.py %s --tts %s; "
+    # TORCHDYNAMO_DISABLE: voxcpm routes generation through torch.compile, and the
+    # triton CUDA helper cannot always compile on this image; eager mode renders the
+    # same audio without that dependency.
+    return ("cd %s && TORCHDYNAMO_DISABLE=1 ANIDUB_WORKDIR=%s %s -u run_pipeline.py %s --tts %s; "
             "echo ANIDUB_RUN_EXIT=$?"
             % (shlex.quote(REMOTE_WORKERS), shlex.quote(location + "/run"),
                shlex.quote(REMOTE_PY), shlex.quote(location), shlex.quote(engine)))
