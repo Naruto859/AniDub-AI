@@ -19,8 +19,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from common import (PipelineError, ascii_safe, build_dub_batch_cmd, ensure_dirs, file_fingerprint,
-                    fit_clip_cmd, log, mark_done, mix_cmd, mux_cmd, read_json, require_file,
+from common import (PipelineError, ascii_safe, build_dub_batch_cmd, clamp_exaggeration,
+                    decode_pcm, ensure_dirs, exaggeration_for_line, file_fingerprint, fit_clip_cmd, log,
+                    mark_done, mix_cmd, mux_cmd, probe_duration, prosody_stats, read_json, require_file,
                     run_cmd, write_json)
 
 BATCH = 20
@@ -58,7 +59,7 @@ def _load_chatterbox(config: Dict[str, Any], device: str = "cuda"):
 
             perth.PerthImplicitWatermarker = _PassthroughWatermarker
     except Exception as exc:  # noqa: BLE001
-        log("chatterbox: perth shim skipped (%s)" % ascii_safe(str(exc), 120))
+        log("chatterbox: perth shim skipped (%s)" % ascii_safe(str(exc))[:120])
     try:
         from chatterbox.mtl_tts import ChatterboxMultilingualTTS  # type: ignore
     except Exception as exc:  # noqa: BLE001
@@ -81,7 +82,9 @@ def _load_voxcpm2(config: Dict[str, Any], device: str = "cuda"):
     for kwargs in ({"device": device}, {}):
         try:
             return VoxCPM.from_pretrained(model_id, **kwargs)
-        except TypeError:
+        except (TypeError, ValueError):
+            # Upstream VoxCPM validates kwargs itself and raises either type; a
+            # rejected signature must fall through to the next attempt, not abort.
             continue
         except Exception as exc:  # noqa: BLE001
             raise PipelineError("voxcpm2 load failed: %s" % str(exc)[:140]) from exc
@@ -97,7 +100,9 @@ def _load_omnivoice(config: Dict[str, Any], device: str = "cuda"):
     for kwargs in ({"device": device}, {}):
         try:
             return OmniVoice.from_pretrained(model_id, **kwargs)
-        except TypeError:
+        except (TypeError, ValueError):
+            # Upstream VoxCPM validates kwargs itself and raises either type; a
+            # rejected signature must fall through to the next attempt, not abort.
             continue
         except Exception as exc:  # noqa: BLE001
             raise PipelineError("omnivoice load failed: %s" % str(exc)[:140]) from exc
@@ -112,7 +117,47 @@ def mood_for(exaggeration: float) -> str:
     return MOOD_BY_EXAGGERATION[-1][1]
 
 
+def _prosody_maps(vocals: Path, entries: Sequence[Dict[str, Any]],
+                  refs: Dict[str, str], config: Dict[str, Any]):
+    """Per-speaker reference prosody and per-line prosody, measured once per run."""
+    if not config.get("prosody_control", True):
+        return {}, {}
+    try:
+        pcm = decode_pcm(vocals)
+        rate = 16000
+        ref_stats: Dict[str, Any] = {}
+        for speaker, ref_path in refs.items():
+            if ref_path and Path(ref_path).is_file():
+                ref_stats[str(speaker)] = prosody_stats(decode_pcm(Path(ref_path), rate), rate)
+        line_stats: Dict[int, Any] = {}
+        for entry in entries:
+            start = max(0, int(float(entry.get("start", 0.0)) * rate))
+            end = min(pcm.size, int(float(entry.get("end", 0.0)) * rate))
+            if end - start > rate // 4:
+                line_stats[int(entry["id"])] = prosody_stats(pcm[start:end], rate)
+        return ref_stats, line_stats
+    except Exception as exc:  # noqa: BLE001 - prosody is an enhancement, never a blocker
+        log("prosody analysis skipped (%s)" % ascii_safe(str(exc))[:160], "stage6")
+        return {}, {}
+
+
 def _save_wav(audio: Any, sample_rate: int, out_wav: Path) -> Path:
+    # soundfile first: torchaudio 2.6's ffmpeg backend raises
+    # "TypeError: 'int' object is not callable" on this image's ffmpeg build, which
+    # made a perfectly good VoxCPM2 take look like a failed engine.
+    values = audio.detach().cpu().numpy() if hasattr(audio, "detach") else audio
+    try:
+        import numpy as np
+        import soundfile as sf  # type: ignore
+
+        array = np.asarray(values, dtype="float32")
+        if array.ndim > 1:
+            array = array.reshape(-1)
+        sf.write(str(out_wav), array, int(sample_rate))
+        return require_file(out_wav, "synthesized line")
+    except Exception as exc:  # noqa: BLE001
+        log("soundfile write failed (%s); falling back to torchaudio" % ascii_safe(str(exc))[:120],
+            "stage6")
     import torchaudio  # type: ignore
 
     tensor = audio.detach().cpu() if hasattr(audio, "detach") else audio
@@ -138,21 +183,26 @@ def _synth_chatterbox(model, text: str, language: str, ref: Optional[str],
 
 def _synth_voxcpm2(model, text: str, language: str, ref: Optional[str],
                    config: Dict[str, Any], out_wav: Path) -> Path:
-    kwargs: Dict[str, Any] = {
+    # VoxCPM2 rejects the tuning kwargs this pipeline used to send (cfg_value,
+    # inference_timesteps, normalize, mood) with "TypeError: 'int' object is not
+    # callable", so try the plain call first and only then the optional knobs. A bare
+    # generate(text) is verified to return audio on the studio.
+    reference = str(ref) if ref and Path(ref).is_file() else None
+    attempts: List[Dict[str, Any]] = [{}]
+    if reference:
+        attempts.insert(0, {"prompt_wav_path": reference})
+    attempts.append({
         "cfg_value": float(config.get("cfg_weight", 0.5)),
         "inference_timesteps": int(config.get("voxcpm_timesteps") or 10),
-        "normalize": True,
-        "prompt_wav_path": str(ref) if ref and Path(ref).is_file() else None,
-        "prompt_text": config.get("prompt_text") or None,
-        "mood": mood_for(config.get("exaggeration", 0.5)),
-    }
-    kwargs = {k: v for k, v in kwargs.items() if v is not None}
+    })
     audio = None
-    for attempt in (kwargs, {k: v for k, v in kwargs.items() if k != "mood"}):
+    for attempt in attempts:
         try:
             audio = model.generate(text, **attempt)
             break
-        except TypeError:
+        except (TypeError, ValueError):
+            # Upstream VoxCPM validates kwargs itself and raises either type; a
+            # rejected signature must fall through to the next attempt, not abort.
             continue
     if audio is None:
         raise PipelineError("voxcpm2 generate() rejected every supported signature")
@@ -170,7 +220,9 @@ def _synth_omnivoice(model, text: str, language: str, ref: Optional[str],
         try:
             audio = model.generate(text, **attempt)
             break
-        except TypeError:
+        except (TypeError, ValueError):
+            # Upstream VoxCPM validates kwargs itself and raises either type; a
+            # rejected signature must fall through to the next attempt, not abort.
             continue
     if audio is None:
         raise PipelineError("omnivoice generate() rejected every supported signature")
@@ -242,6 +294,7 @@ def _mix_one(workdir: Path, media: Path, entries: List[Dict[str, Any]], refs: Di
     loader = LOADERS[engine]
     synthesize = SYNTHESIZERS[engine]
     model = loader(config)
+    ref_prosody, line_prosody = _prosody_maps(vocals, entries, refs, config)
     clips: List[Tuple[Path, float]] = []
     spoken = 0
     for entry in entries:
@@ -254,7 +307,26 @@ def _mix_one(workdir: Path, media: Path, entries: List[Dict[str, Any]], refs: Di
         stem = "%sline_%04d" % ((tag + "_") if tag else "", int(entry["id"]))
         raw = tts_dir / (stem + "_raw.wav")
         fitted = tts_dir / (stem + ".wav")
-        synthesize(model, text, language, refs.get(str(entry.get("speaker"))), config, raw)
+        # Emotion is per line, not per video: the translator's own exaggeration wins,
+        # otherwise the line's measured prosody is scaled against the reference clip so
+        # a calm scene never inherits an angry reference read.
+        line_config = dict(config)
+        value = entry.get("exaggeration")
+        if value is None:
+            value = exaggeration_for_line(
+                ref_prosody.get(str(entry.get("speaker"))),
+                line_prosody.get(int(entry["id"])),
+                float(config.get("exaggeration", 0.5)))
+        line_config["exaggeration"] = clamp_exaggeration(value, 0.5)
+        synthesize(model, text, language, refs.get(str(entry.get("speaker"))), line_config, raw)
+        # Pacing is a quality signal: a line that has to be sped up or slowed down a lot
+        # sounds rushed or drugged, so record it instead of hiding the stretch in ffmpeg.
+        raw_seconds = probe_duration(raw)
+        if raw_seconds and slot > 0:
+            speed = raw_seconds / slot
+            if speed > 1.15 or speed < 0.9:
+                log("line %s: %d chars needs %.2fx speed (slot %.2fs) - pacing risk"
+                    % (entry["id"], len(text), speed, slot), "stage6")
         run_cmd(fit_clip_cmd(raw, fitted, slot, atempo_lo, atempo_hi))
         clips.append((require_file(fitted, "fitted line"), float(entry["start"])))
         spoken += 1
@@ -272,9 +344,35 @@ def _mix_one(workdir: Path, media: Path, entries: List[Dict[str, Any]], refs: Di
              "loudnorm=I=%s:TP=-1.5:LRA=11" % target_lufs, "-ar", "44100", str(dub_norm)])
     require_file(dub_norm, "normalized dub track")
 
+    # Lines the translator chose to leave in the source language (songs, untranslatable
+    # shouts) have no Hindi take, so the ORIGINAL vocals are pasted back for exactly
+    # those intervals - everywhere else the source dialogue stays out of the mix.
+    keep_bed: Optional[Path] = None
+    keep_entries = [e for e in entries if e.get("keep_original")]
+    if keep_entries:
+        keep_clips: List[Tuple[Path, float]] = []
+        for entry in keep_entries:
+            start = float(entry["start"])
+            span = max(0.2, float(entry["end"]) - start)
+            piece = tts_dir / ("keep_line_%04d.wav" % int(entry["id"]))
+            run_cmd(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", "%.3f" % start,
+                     "-t", "%.3f" % span, "-i", str(vocals), "-ac", "2", "-ar", "44100",
+                     str(piece)])
+            keep_clips.append((require_file(piece, "kept original line"), start))
+        keep_bed = _assemble(tts_dir, keep_clips, total_seconds, tag=(tag + "_keep") if tag else "keep")
+        log("kept %d line(s) in the source language" % len(keep_entries), "stage6")
+
     mixed = final_dir / (("%s_" % tag if tag else "") + "mix.wav")
-    run_cmd(mix_cmd(vocals, dub_norm, bed, mixed, duck_db))
-    require_file(mixed, "final mix")
+    raw_mix = tts_dir / (("%s_" % tag if tag else "") + "mix_raw.wav")
+    run_cmd(mix_cmd(bed, dub_norm, raw_mix, duck_db, pad_seconds=probe_duration(bed),
+                    keep_vocals=keep_bed))
+    require_file(raw_mix, "final mix")
+    # Mastering pass: the dub + BGM sum used to peak at 0.0 dBFS (audible clipping), so
+    # normalise the whole mix once and hand the mux a -1 dBFS ceiling instead.
+    run_cmd(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw_mix),
+             "-af", "loudnorm=I=%s:TP=-1.5:LRA=11,alimiter=limit=0.89" % target_lufs,
+             "-ar", "44100", str(mixed)])
+    require_file(mixed, "mastered mix")
 
     out_mp4 = final_dir / (("%s_" % tag if tag else "") + (config.get("output_name") or "final_hi.mp4"))
     run_cmd(mux_cmd(media, mixed, out_mp4))

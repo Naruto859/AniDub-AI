@@ -36,17 +36,48 @@ def _find_media(dataset_dir: Path, cfg: Dict[str, Any]) -> Path:
     raise common.PipelineError("no media file found in %s/input" % dataset_dir)
 
 
+def _stage_artifacts_ready(stage: str, dirs: Dict[str, Path]) -> bool:
+    """True when the files a later stage reads are all present on disk."""
+    needed = {
+        "stage1": [Path(dirs["stems"]) / "vocals.wav", Path(dirs["stems"]) / "no_vocals.wav"],
+        "stage2": [Path(dirs["diar"]) / "diarization.json"],
+        "stage3": [Path(dirs["diar"]) / "diarization.json"],
+        "stage4": [Path(dirs["asr"]) / "segments.json"],
+        "stage5": [Path(dirs["tts"]) / "lines.json"],
+    }.get(stage, [])
+    return bool(needed) and all(path.is_file() and path.stat().st_size > 0 for path in needed)
+
+
 def run(dataset_dir: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     root = WORKDIR
     dirs = common.ensure_dirs(root)
     media = _find_media(Path(dataset_dir), cfg)
     common.log("source: %s (%d bytes)" % (media.name, media.stat().st_size), "pipeline")
 
-    status: Dict[str, Any] = {"media": str(media), "started_at": time.time(), "stages": {}}
+    # GPU minutes are the scarce resource, so a re-run of the SAME source can reuse the
+    # expensive earlier stages (demucs, diarization, ASR, translation) and only redo the
+    # voice/mix stage. The source hash guards against reusing a different video's work.
+    media_hash = common.sha256_file(media)
+    reuse_ok = bool(cfg.get("reuse_previous"))
+    previous = common.read_json(root / "status.json", {}) if reuse_ok else {}
+    if reuse_ok and (not previous or previous.get("media_sha256") != media_hash):
+        common.log("reuse requested but the source hash changed; clearing stale stages", "pipeline")
+        common.clear_checkpoints(root)
+        reuse_ok = False
+
+    status: Dict[str, Any] = {"media": str(media), "media_sha256": media_hash,
+                              "started_at": time.time(), "stages": {}}
     loops: Dict[str, Any] = {}
 
     for stage in common.STAGES:
         begin = time.time()
+        if reuse_ok and stage != "stage6" and _stage_artifacts_ready(stage, dirs):
+            prev = (previous.get("stages") or {}).get(stage) or {}
+            if prev.get("ok"):
+                common.log("reused %s from the previous run (no GPU spent)" % stage, stage)
+                status["stages"][stage] = {"ok": True, "reused": True,
+                                           "seconds": round(time.time() - begin, 1)}
+                continue
         common.log("starting %s" % stage, stage)
         try:
             if stage == "stage1":
@@ -84,6 +115,17 @@ def run(dataset_dir: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
         status["stages"][stage] = {"ok": True, "seconds": round(time.time() - begin, 1)}
         loops[stage] = result
         common.log("%s done in %.1fs" % (stage, time.time() - begin), stage)
+
+    # Reused stages skip the hooks that normally write the deliverable side files, so
+    # regenerate them from the JSON artefacts when a run borrows earlier work.
+    if reuse_ok and cfg.get("studio_exports"):
+        try:
+            asr = common.read_json(Path(dirs["asr"]) / "segments.json", {})
+            lines = common.read_json(Path(dirs["tts"]) / "lines.json", {})
+            studio_exports.write_speakers(Path(dirs["final"]), asr)
+            studio_exports.write_subtitles(Path(dirs["final"]), asr, lines)
+        except Exception as exc:  # noqa: BLE001 - side files must not fail a good dub
+            common.log("side export skipped: %s" % common.ascii_safe(str(exc))[:200], "pipeline")
 
     status["finished_at"] = time.time()
     status["ok"] = True

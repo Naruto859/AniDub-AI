@@ -6,11 +6,60 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from common import (PipelineError, assign_speaker, ensure_dirs, file_fingerprint, log, mark_done,
-                    overlap_for_segment, pick_reference_clips, read_json, require_file, run_cmd,
-                    write_json)
+from common import (PipelineError, assign_speaker, decode_pcm, ensure_dirs, file_fingerprint,
+                    log, mark_done, neutral_score, overlap_for_segment, pick_reference_clips,
+                    prosody_stats, read_json, require_file, run_cmd, write_json)
 
 SUPPORTED = ("zh", "ja", "en")
+REF_CANDIDATES = 4
+REF_MIN, REF_MAX = 4.0, 12.0
+
+
+def _pick_neutral_reference(vocals: Path, segments: Sequence[Dict[str, Any]],
+                            overlaps: Sequence[Dict[str, Any]], speaker: str,
+                            fallback: Dict[str, Any], dirs: Dict[str, Path]):
+    """Return the calmest solo window for a speaker plus its prosody stats.
+
+    A cloned 10s reference sets the emotional baseline for every dubbed line, so an
+    angry or crying window would make the entire episode sound angry. Candidates are
+    scored on measured pitch/level variability; the flattest wins.
+    """
+    pool = []
+    for seg in segments:
+        if str(seg.get("speaker") or "SPEAKER_00") != speaker:
+            continue
+        duration = float(seg.get("end", 0.0)) - float(seg.get("start", 0.0))
+        if duration < REF_MIN or duration > REF_MAX or overlap_for_segment(seg, overlaps):
+            continue
+        if not (seg.get("text") or "").strip():
+            continue
+        pool.append(seg)
+    pool.sort(key=lambda s: abs((float(s["end"]) - float(s["start"])) - 8.0))
+    chosen, best_stats, best = fallback, None, neutral_score(None)
+    if not pool:
+        return chosen, None
+    try:
+        rate = 16000
+        pcm = decode_pcm(vocals, rate)
+    except Exception as exc:  # noqa: BLE001 - prosody is optional, never fatal
+        log("reference prosody skipped (%s)" % exc, "stage4")
+        return chosen, None
+    for seg in pool[:REF_CANDIDATES]:
+        start = max(0, int(float(seg["start"]) * rate))
+        end = min(pcm.size, int(float(seg["end"]) * rate))
+        if end - start < rate:
+            continue
+        stats = prosody_stats(pcm[start:end], rate)
+        score = neutral_score(stats)
+        if score < best:
+            best, best_stats = score, stats
+            chosen = {"segment_id": seg.get("id"), "start": seg["start"], "end": seg["end"],
+                      "score": round(score, 3), "text": seg.get("text", "")}
+    if best_stats:
+        log("reference for %s: %.1fs window, neutrality %.2f (f0 sd %.2f st)"
+            % (speaker, float(chosen["end"]) - float(chosen["start"]), best,
+               float(best_stats.get("f0_std_st") or 0.0)), "stage4")
+    return chosen, best_stats
 
 
 def _transcribe_faster_whisper(vocals: Path, language: str) -> Dict[str, Any]:
@@ -120,16 +169,26 @@ def transcribe(workdir: Path, vocals: Path, diarization: Dict[str, Any], languag
 
     refs = pick_reference_clips(segments, overlaps)
     ref_paths: Dict[str, str] = {}
+    ref_prosody: Dict[str, Any] = {}
     for speaker, info in refs.items():
+        # A 10s reference decides the mood of the WHOLE dub, so never take the first
+        # clean window: measure the calmest candidate for this speaker and use that.
+        chosen, stats = _pick_neutral_reference(vocals, segments, overlaps, speaker, info, dirs)
         target = Path(dirs["refs"]) / ("ref_%s.wav" % speaker)
-        start, end = float(info["start"]), float(info["end"])
+        start, end = float(chosen["start"]), float(chosen["end"])
+        # Trim dead air and normalise level so cloning is not driven by a loud/quiet take.
         run_cmd(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", "%.3f" % start,
-                 "-t", "%.3f" % max(1.0, end - start), "-i", str(vocals), "-ac", "1",
-                 "-ar", "24000", str(target)])
+                 "-t", "%.3f" % max(1.0, end - start), "-i", str(vocals),
+                 "-af", "silenceremove=start_periods=1:start_threshold=-45dB:"
+                        "stop_periods=-1:stop_threshold=-45dB,loudnorm=I=-18:TP=-2:LRA=9",
+                 "-ac", "1", "-ar", "24000", str(target)])
+        refs[speaker] = chosen
         ref_paths[speaker] = str(target)
+        if stats:
+            ref_prosody[str(speaker)] = stats
 
     payload = {"language": raw["language"], "segments": segments, "refs": ref_paths,
-               "ref_windows": refs, "segment_count": len(segments)}
+               "ref_windows": refs, "ref_prosody": ref_prosody, "segment_count": len(segments)}
     write_json(out_path, payload)
     mark_done(workdir, "stage4", file_fingerprint([vocals]),
               {"segments": len(segments), "refs": len(ref_paths), "language": raw["language"]})

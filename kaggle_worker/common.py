@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import unicodedata
@@ -67,6 +68,26 @@ def ensure_dirs(root: Path) -> Dict[str, Path]:
     return dirs
 
 
+def probe_duration(path: Path) -> Optional[float]:
+    """Container duration in seconds, or None when ffprobe cannot read it."""
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                              "-of", "csv=p=0", str(path)],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(out) if out else None
+    except Exception:  # noqa: BLE001 - a missing duration must never break a mix
+        return None
+
+
+def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
+    """Content hash of a file, used to prove a cached stage belongs to this source."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(chunk), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def file_fingerprint(paths: Sequence[Path]) -> str:
     digest = hashlib.sha256()
     for path in sorted(Path(p) for p in paths):
@@ -84,6 +105,17 @@ def file_fingerprint(paths: Sequence[Path]) -> str:
 
 def checkpoint_path(root: Path, stage: str) -> Path:
     return Path(root) / "checkpoints" / ("%s.json" % stage)
+
+
+def clear_checkpoints(root: Path) -> int:
+    """Drop every stage checkpoint so no stale artifact can be reused for a new source."""
+    removed = 0
+    folder = Path(root) / "checkpoints"
+    if folder.is_dir():
+        for marker in folder.glob("*.json"):
+            marker.unlink()
+            removed += 1
+    return removed
 
 
 def mark_done(root: Path, stage: str, fingerprint: str, extra: Optional[Dict[str, Any]] = None) -> None:
@@ -150,15 +182,45 @@ def build_mix_filtergraph(duck_db: float = -18.0) -> str:
             % duck_db)
 
 
-def mix_cmd(vocal_bed: Path, dub_track: Path, bgm: Path, out: Path,
-            duck_db: float = -18.0) -> List[str]:
-    """Three-input mix: original vocal bed (ducked), dubbed lines, untouched BGM/SFX stem."""
-    graph = ("[0:a]volume=%sdB[v];[1:a]volume=1.0[d];[2:a]volume=1.0[b];"
-             "[v][d][b]amix=inputs=3:duration=longest:normalize=0,alimiter=limit=0.97[mix]"
-             % duck_db)
-    return ["ffmpeg", "-nostdin", "-y", "-v", "error",
-            "-i", str(vocal_bed), "-i", str(dub_track), "-i", str(bgm),
-            "-filter_complex", graph, "-map", "[mix]", "-ar", "44100", str(out)]
+def mix_cmd(bgm: Path, dub_track: Path, out: Path, duck_db: float = -12.0,
+            pad_seconds: Optional[float] = None,
+            keep_vocals: Optional[Path] = None) -> List[str]:
+    """Mix the dubbed Hindi over the BGM/SFX stem, with music ducked under speech.
+
+    The original vocals are deliberately NOT part of the mix. Mixing them back in
+    even at -18 dB kept the Japanese dialogue audible underneath the dub (the
+    "double audio" complaint); now the source language only survives as whatever
+    bleed Demucs leaves in the BGM stem, and the BGM dips under each Hindi line so
+    that bleed sits behind the dub instead of competing with it.
+
+    ``keep_vocals`` is an optional stem carrying ONLY the intervals the translator
+    asked to keep in the original language (songs, untranslatable lines) - without it
+    those intervals would fall silent. ``pad_seconds`` pads the dub with silence up to
+    the BGM length, because sidechaincompress otherwise ends the mix where the dub
+    ends and the mux step (-shortest) would truncate the video.
+    """
+    cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(bgm), "-i", str(dub_track)]
+    parts: List[str] = []
+    if duck_db < 0:
+        # sidechaincompress: the dub keys the compressor, so music only dips while
+        # a Hindi line is actually speaking.
+        parts.append("[0:a][1:a]sidechaincompress=threshold=0.03:ratio=8:"
+                     "attack=15:release=320[bg]")
+        bed = "[bg]"
+    else:
+        parts.append("[0:a]anull[b]")
+        bed = "[b]"
+    dub_in = "[1:a]" if not pad_seconds else "[1:a]apad=whole_dur=%.3f," % float(pad_seconds)
+    parts.append("%sasetnsamples=1024[dpad]" % dub_in)
+    parts.append("%s[dpad]amix=inputs=2:duration=longest:normalize=0[pre]" % bed)
+    if keep_vocals is not None:
+        cmd += ["-i", str(keep_vocals)]
+        parts.append("[pre][2:a]amix=inputs=2:duration=longest:normalize=0,"
+                     "alimiter=limit=0.97[mix]")
+    else:
+        parts.append("[pre]alimiter=limit=0.97[mix]")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[mix]", "-ar", "44100", str(out)]
+    return cmd
 
 
 def atempo_chain(speed: float, lo: float = 0.9, hi: float = 1.25) -> List[str]:
@@ -294,6 +356,125 @@ def pick_reference_clips(segments: Sequence[Dict[str, Any]], overlaps: Sequence[
                              "end": seg.get("end"), "score": round(score, 3),
                              "text": seg.get("text", "")}
     return best
+
+
+# ---------------------------------------------------------------------------
+# prosody analysis (pure): a 10s clone reference decides the mood of the whole
+# dub, so the reference window must be the calmest one, and each line's delivery
+# must be scaled relative to that same baseline.
+# ---------------------------------------------------------------------------
+
+def _frames(samples: Any, sample_rate: int, window: float = 0.04, hop: float = 0.02):
+    """Yield (frame_array, rms) windows without importing numpy at module load."""
+    import numpy as np
+
+    values = np.asarray(samples, dtype="float32")
+    if values.ndim > 1:
+        values = values.mean(axis=1)
+    size = max(8, int(sample_rate * window))
+    step = max(1, int(sample_rate * hop))
+    if values.size < size * 3:
+        return
+    for start in range(0, values.size - size, step):
+        chunk = values[start:start + size]
+        yield chunk, float(np.sqrt(np.mean(chunk * chunk)))
+
+
+def decode_pcm(path: Path, sample_rate: int = 16000) -> Any:
+    """Decode a wav to a mono float32 array once, so per-line windows are just slices."""
+    import wave as _wave
+
+    import numpy as np
+
+    raw = Path(str(path) + ".%d.raw.wav" % sample_rate)
+    run_cmd(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(path), "-ac", "1",
+             "-ar", str(sample_rate), "-c:a", "pcm_s16le", str(raw)])
+    with _wave.open(str(raw), "rb") as handle:
+        data = handle.readframes(handle.getnframes())
+    return np.frombuffer(data, dtype="<i2").astype("float32") / 32768.0
+
+
+def prosody_stats(samples: Any, sample_rate: int) -> Optional[Dict[str, float]]:
+    """Summarise pitch and loudness *variability* of a clip.
+
+    Neutral speech is narrow-band in pitch and steady in level; anger, crying or
+    shouting widen both. Returns ``None`` when there is too little speech.
+    """
+    import numpy as np
+
+    rms_values: List[float] = []
+    f0_values: List[float] = []
+    clipped = 0
+    total = 0
+    for chunk, rms in _frames(samples, sample_rate) or ():
+        rms_values.append(rms)
+        total += chunk.size
+        clipped += int(np.count_nonzero(np.abs(chunk) > 0.995))
+        # Pitch only where there is energy to measure; silence would fake calm.
+        if rms < 0.01:
+            continue
+        centred = chunk - chunk.mean()
+        spectrum = np.fft.rfft(centred, n=chunk.size * 2)
+        power = np.abs(spectrum) ** 2
+        acf = np.fft.irfft(power)[:chunk.size]
+        if acf[0] <= 0:
+            continue
+        lo = max(2, int(sample_rate / 400.0))
+        hi = min(acf.size - 1, int(sample_rate / 70.0))
+        if hi <= lo:
+            continue
+        peak = int(np.argmax(acf[lo:hi])) + lo
+        if acf[peak] / acf[0] < 0.3:
+            continue
+        f0_values.append(float(sample_rate) / peak)
+
+    if len(rms_values) < 10 or len(f0_values) < 10:
+        return None
+
+    rms_db = 20.0 * np.log10(np.maximum(np.asarray(rms_values, dtype="float64"), 1e-6))
+    f0 = np.asarray(f0_values, dtype="float64")
+    semitones = 12.0 * np.log2(f0 / 100.0)
+    return {
+        "median_f0": float(np.median(f0)),
+        "f0_std_st": float(np.std(semitones)),
+        "level_range_db": float(np.percentile(rms_db, 95) - np.percentile(rms_db, 10)),
+        "clip_ratio": float(clipped) / float(max(1, total)),
+        "speech_ratio": float(len(f0_values)) / float(len(rms_values)),
+        "frames": float(len(rms_values)),
+    }
+
+
+def neutral_score(stats: Optional[Dict[str, float]]) -> float:
+    """Lower is calmer. Punishes wide pitch swings, shouting and clipped audio."""
+    if not stats:
+        return 99.0
+    return (
+        float(stats.get("f0_std_st", 0.0))
+        + 0.35 * max(0.0, float(stats.get("level_range_db", 0.0)) - 6.0) / 10.0
+        + 8.0 * float(stats.get("clip_ratio", 0.0))
+    )
+
+
+def exaggeration_for_line(reference: Optional[Dict[str, float]],
+                          line: Optional[Dict[str, float]],
+                          base: float = 0.5,
+                          lo: float = 0.3,
+                          hi: float = 0.75) -> float:
+    """Scale one line's expressiveness against the reference clip's own delivery.
+
+    The reference already sets the timbre; if the source line is angrier than the
+    reference we lean up, if calmer we lean down, and we never climb into shouting
+    territory that would make a normal scene sound permanently furious.
+    """
+    base = clamp_exaggeration(base, 0.5)
+    if not line:
+        return round(max(lo, min(hi, base)), 3)
+    ref_sd = float((reference or {}).get("f0_std_st") or 0.0)
+    line_sd = float(line.get("f0_std_st") or 0.0)
+    ref_range = float((reference or {}).get("level_range_db") or 0.0)
+    line_range = float(line.get("level_range_db") or 0.0)
+    delta = (line_sd - ref_sd) * 0.12 + (line_range - ref_range) * 0.01
+    return round(max(lo, min(hi, base + delta)), 3)
 
 
 # ---------------------------------------------------------------------------

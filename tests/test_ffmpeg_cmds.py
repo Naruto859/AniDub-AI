@@ -38,12 +38,37 @@ def test_loudnorm_cmd_embeds_target():
     assert "loudnorm=I=-16.0:TP=-1.5:LRA=11" in cmd
 
 
-def test_mix_cmd_has_three_inputs_and_ducking():
-    cmd = mix_cmd(Path("v.wav"), Path("d.wav"), Path("bgm.wav"), Path("out.wav"), -18.0)
-    assert cmd.count("-i") == 3
+def test_mix_cmd_drops_the_original_vocals():
+    """Double-audio regression gate: only BGM + dub may reach the mix."""
+    cmd = mix_cmd(Path("bgm.wav"), Path("dub.wav"), Path("out.wav"), -18.0)
+    assert cmd.count("-i") == 2
+    assert "bgm.wav" in cmd and "dub.wav" in cmd
     graph = cmd[cmd.index("-filter_complex") + 1]
-    assert "volume=-18.0dB" in graph
-    assert "amix=inputs=3" in graph
+    assert "amix=inputs=2" in graph
+    assert "sidechaincompress" in graph
+
+
+def test_mix_cmd_can_disable_ducking():
+    cmd = mix_cmd(Path("bgm.wav"), Path("dub.wav"), Path("out.wav"), 0.0)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "sidechaincompress" not in graph
+    assert "amix=inputs=2" in graph
+
+
+def test_mix_cmd_pads_the_dub_to_the_bgm_length():
+    """Regression gate: a 40s dub over a 60s BGM must not truncate the mix to 40s."""
+    cmd = mix_cmd(Path("bgm.wav"), Path("dub.wav"), Path("out.wav"), -12.0, pad_seconds=60.0)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "apad=whole_dur=60.000" in graph
+
+
+def test_mix_cmd_carries_kept_original_lines_as_a_third_input():
+    cmd = mix_cmd(Path("bgm.wav"), Path("dub.wav"), Path("out.wav"), -12.0,
+                  pad_seconds=60.0, keep_vocals=Path("keep.wav"))
+    assert cmd.count("-i") == 3
+    assert "keep.wav" in cmd
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "[2:a]" in graph
 
 
 def test_build_mix_filtergraph_is_pure():
